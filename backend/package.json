@@ -1,0 +1,26 @@
+{
+  "name": "ijin-lembur-backend",
+  "version": "0.1.0",
+  "description": "Backend aplikasi pengajuan izin & lembur mobile (berbagi database hrd2 dengan HRIS)",
+  "private": true,
+  "type": "module",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "dev": "nodemon app.js",
+    "seed-password": "node scripts/seed-password-mobile.mjs"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^2.0.2",
+    "mysql2": "^3.11.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}
