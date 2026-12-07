@@ -8,6 +8,36 @@
       </div>
     </section>
 
+    <!-- Pengingat ganti password awal (tahun lahir) -->
+    <div v-if="auth.profil?.masih_password_awal" class="notif notif-peringatan home-alert" role="alert">
+      <div class="home-alert-body">
+        <Icon name="alert-circle" size="sm" class="home-alert-icon" />
+        <p class="home-alert-text">
+          <strong>Keamanan Akun:</strong> Anda masih menggunakan password awal (tahun lahir).
+          Segera ubah password Anda demi keamanan akun.
+        </p>
+      </div>
+      <router-link to="/profil#ganti-password" class="home-alert-link">
+        <span>Ubah Password</span>
+        <Icon name="external-link" size="sm" style="width: 13px; height: 13px" />
+      </router-link>
+    </div>
+
+    <!-- Peringatan atasan langsung belum diatur / tidak aktif -->
+    <div v-if="auth.profil?.peringatan_atasan" class="notif notif-peringatan home-alert" role="alert">
+      <div class="home-alert-body">
+        <Icon name="alert-circle" size="sm" class="home-alert-icon" />
+        <p class="home-alert-text">
+          <strong>Atasan langsung belum lengkap:</strong> {{ auth.profil.peringatan_atasan }}
+          Anda tetap bisa mengajukan izin/lembur, namun pengajuan tidak dapat diteruskan otomatis sebelum diatur HRD.
+        </p>
+      </div>
+      <router-link to="/profil" class="home-alert-link">
+        <span>Lihat Profil</span>
+        <Icon name="external-link" size="sm" style="width: 13px; height: 13px" />
+      </router-link>
+    </div>
+
     <!-- Error banner (jika gagal memuat data utama) -->
     <div v-if="galatUtama" class="ds-error-box" role="alert">
       <div class="ds-error-body">
@@ -466,6 +496,68 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+.home-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+  padding: 12px 14px;
+}
+
+.home-alert-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.home-alert-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.home-alert-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.home-alert-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.55);
+  color: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), transform 120ms ease;
+}
+
+.home-alert-link:hover {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.home-alert-link:active {
+  transform: scale(0.97);
+}
+
+:root[data-theme="dark"] .home-alert-link {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="dark"] .home-alert-link:hover {
+  background: rgba(255, 255, 255, 0.16);
 }
 
 .home-page > section {

@@ -12,13 +12,13 @@
 --      tharilibur, tabsensi, tmenu, thakuser
 --   2. Kolom tambahan pada tabel HRIS:
 --      - tijin.no_tiket
---      - tpabrik.manager
 --      - tkaryawan.password_mobile, pwd_mobile_aktif, pwd_mobile_diubah_oleh/pada
---   3. Tabel pengajuan Izin & Lembur (+ kolom otorisasi & lampiran BLOB):
---      - tpengajuan_ijin, tpengajuan_ijin_dtl, tpengajuan_ijin_lampiran
---      - tpengajuan_lembur, tpengajuan_lembur_dtl
+--   3. Tabel pengajuan Izin & Lembur (+ kolom approver & lampiran BLOB many-to-many):
+--      - tpengajuan_ijin (16 kolom), tpengajuan_ijin_dtl
+--      - tpengajuan_ijin_lampiran (7 kolom BLOB), tpengajuan_ijin_lampiran_link
+--      - tpengajuan_lembur (14 kolom), tpengajuan_lembur_dtl
 --   4. Tabel workflow & audit:
---      - tpengajuan_approval, tnomor_dokumen, tpwd_mobile_log
+--      - tpengajuan_approval, tpwd_mobile_log (penomoran IJN/LEM memakai GET_LOCK + SELECT MAX)
 --   5. Hak akses HRIS (tmenu & thakuser — khusus user HRD & super):
 --      - frmApprovalHrd (Approval Final HRD)
 --      - frmResetPwdMobile (Reset Password Mobile)
@@ -29,8 +29,9 @@
 --   - Tidak ada DROP/DELETE/UPDATE data existing.
 --   - Untuk lampiran surat dokter BLOB, pastikan max_allowed_packet >= 16M
 --     pada konfigurasi MySQL/MariaDB ([mysqld] max_allowed_packet=16M).
---   - Setelah migrasi, jalankan `npm run seed-password` di ijin-lembur/backend
---     untuk men-seed password awal karyawan aktif (tahun lahir).
+--   - Password mobile karyawan aktif otomatis diaktifkan saat login pertama
+--     (tahun lahir, atau "123456" bila kar_tgllahir kosong) dan saat input
+--     karyawan baru di HRIS. Script `npm run seed-password` kini opsional.
 -- ============================================================================
 
 SET NAMES utf8mb4;
@@ -216,13 +217,7 @@ ALTER TABLE `tijin`
     COMMENT 'Nomor tiket pengajuan aplikasi mobile (TIK.YYYYMM.NNNN); NULL untuk izin buatan HRIS' AFTER `ij_keterangan`,
   ADD KEY IF NOT EXISTS `idx_tijin_no_tiket` (`no_tiket`);
 
--- 2b. tpabrik.manager — NIK Manager approver per pabrik/unit.
-ALTER TABLE `tpabrik`
-  ADD COLUMN IF NOT EXISTS `manager` varchar(20) NULL DEFAULT NULL
-    COMMENT 'NIK karyawan Manager yang berhak approval untuk unit ini' AFTER `pab_ip`,
-  ADD KEY IF NOT EXISTS `idx_tpabrik_manager` (`manager`);
-
--- 2c. tkaryawan kolom akun mobile — hash bcrypt + status & jejak ubah password.
+-- 2b. tkaryawan kolom akun mobile — hash bcrypt + status & jejak ubah password.
 ALTER TABLE `tkaryawan`
   ADD COLUMN IF NOT EXISTS `password_mobile` varchar(255) NULL DEFAULT NULL
     COMMENT 'Hash bcrypt password login mobile; awal = tahun lahir' AFTER `kar_jurusan`,
@@ -238,49 +233,33 @@ ALTER TABLE `tkaryawan`
 -- 3) TABEL APLIKASI — PENGAJUAN IZIN & LEMBUR
 -- ---------------------------------------------------------------------------
 
--- 3a. Header pengajuan izin
+-- 3a. Header pengajuan izin (ramping 16 kolom; jejak tahap di tpengajuan_approval)
 CREATE TABLE IF NOT EXISTS `tpengajuan_ijin` (
-  `pj_tiket`           varchar(20)  NOT NULL COMMENT 'TIK.YYYYMM.NNNN',
-  `pj_tipe`            varchar(10)  NOT NULL DEFAULT 'mandiri' COMMENT 'mandiri | kolektif',
-  `pj_pengaju_nik`     varchar(20)  NOT NULL COMMENT 'NIK karyawan yang mengajukan',
-  `pj_tanggal_buat`    datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `pj_ji_id`           int(11)      NOT NULL COMMENT 'tjenisijin.ji_id',
-  `pj_ij_tanggal`      date         NOT NULL,
-  `pj_ij_tanggal2`     date         NOT NULL,
-  `pj_jam`             time         NOT NULL DEFAULT '00:00:00',
-  `pj_jam2`            time         NOT NULL DEFAULT '00:00:00',
-  `pj_keterangan`      int(11)      NOT NULL DEFAULT 3 COMMENT '0 Sakit, 1 Ijin, 2 Alpha, 3 Lain Lain',
-  `pj_alasan`          varchar(100) NOT NULL DEFAULT '',
-  `pj_lampiran`        varchar(255) NULL DEFAULT NULL COMMENT 'Path file lampiran legacy (lampiran aktif memakai tpengajuan_ijin_lampiran)',
-  `pj_otorisasi_by`    varchar(30)  NULL DEFAULT NULL COMMENT 'NIK pemberi otorisasi atasan (lewat 3 hari kerja)',
-  `pj_otorisasi_pada`  datetime     NULL DEFAULT NULL COMMENT 'Waktu otorisasi diterima',
-  `pj_status`          varchar(20)  NOT NULL DEFAULT 'menunggu_atasan'
-                       COMMENT 'menunggu_atasan | menunggu_manager | menunggu_hrd | diterima | ditolak',
-  `pj_status_atasan`   tinyint(4)   NOT NULL DEFAULT 0 COMMENT '0 menunggu, 1 setuju, 2 tolak',
-  `pj_by_atasan`       varchar(20)  NULL DEFAULT NULL,
-  `pj_tgl_atasan`      datetime     NULL DEFAULT NULL,
-  `pj_catatan_atasan`  varchar(200) NULL DEFAULT NULL,
-  `pj_status_manager`  tinyint(4)   NOT NULL DEFAULT 0,
-  `pj_by_manager`      varchar(20)  NULL DEFAULT NULL,
-  `pj_tgl_manager`     datetime     NULL DEFAULT NULL,
-  `pj_catatan_manager` varchar(200) NULL DEFAULT NULL,
-  `pj_status_hrd`      tinyint(4)   NOT NULL DEFAULT 0,
-  `pj_by_hrd`          varchar(20)  NULL DEFAULT NULL,
-  `pj_tgl_hrd`         datetime     NULL DEFAULT NULL,
-  `pj_catatan_hrd`     varchar(200) NULL DEFAULT NULL,
+  `pj_tiket`              varchar(20)  NOT NULL COMMENT 'TIK.YYYYMM.NNNN',
+  `pj_tipe`               varchar(10)  NOT NULL DEFAULT 'mandiri' COMMENT 'mandiri | kolektif',
+  `pj_pengaju_nik`        varchar(20)  NOT NULL COMMENT 'NIK karyawan yang mengajukan',
+  `pj_tanggal_buat`       datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `pj_ji_id`              int(11)      NOT NULL COMMENT 'tjenisijin.ji_id',
+  `pj_ij_tanggal`         date         NOT NULL,
+  `pj_ij_tanggal2`        date         NOT NULL,
+  `pj_jam`                time         NOT NULL DEFAULT '00:00:00',
+  `pj_jam2`               time         NOT NULL DEFAULT '00:00:00',
+  `pj_alasan`             varchar(100) NOT NULL DEFAULT '',
+  `pj_status`             varchar(20)  NOT NULL DEFAULT 'menunggu_atasan'
+                          COMMENT 'menunggu_atasan | menunggu_manager | menunggu_hrd | diterima | ditolak | dibatalkan | sebagian',
+  `pj_approver_nik`       varchar(20)  NULL DEFAULT NULL COMMENT 'NIK atasan/manager aktif yang sedang menunggu memproses',
+  `pj_approver_level`     tinyint(4)   NOT NULL DEFAULT 1 COMMENT 'Urutan tingkat atasan saat ini (1, 2, 3, ...)',
+  `pj_hrd_ubah_by`        varchar(30)  NULL DEFAULT NULL COMMENT 'User HRD terakhir yang memverifikasi/mengubah data',
+  `pj_hrd_ubah_pada`      datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir HRD mengubah data pengajuan',
+  `pj_hrd_ubah_ringkasan` varchar(255) NULL DEFAULT NULL COMMENT 'Ringkasan perubahan data oleh HRD (untuk notifikasi)',
+  `pj_diedit_pada`        datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir pengaju mengedit pengajuan sebelum diproses atasan',
   PRIMARY KEY (`pj_tiket`),
   KEY `idx_pj_pengaju` (`pj_pengaju_nik`),
   KEY `idx_pj_status` (`pj_status`),
+  KEY `idx_pj_approver` (`pj_approver_nik`, `pj_status`),
   KEY `idx_pj_tanggal` (`pj_ij_tanggal`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Header pengajuan izin - app-owned';
-
--- Pastikan kolom otorisasi ada bila tabel sudah pernah dibuat dari versi lama
-ALTER TABLE `tpengajuan_ijin`
-  ADD COLUMN IF NOT EXISTS `pj_otorisasi_by`   varchar(30) NULL DEFAULT NULL
-    COMMENT 'NIK pemberi otorisasi atasan (lewat 3 hari kerja)' AFTER `pj_lampiran`,
-  ADD COLUMN IF NOT EXISTS `pj_otorisasi_pada` datetime    NULL DEFAULT NULL
-    COMMENT 'Waktu otorisasi diterima' AFTER `pj_otorisasi_by`;
 
 -- 3b. Detail pengajuan izin (per NIK)
 CREATE TABLE IF NOT EXISTS `tpengajuan_ijin_dtl` (
@@ -292,10 +271,9 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_ijin_dtl` (
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Detail pengajuan izin per NIK - app-owned';
 
--- 3c. Lampiran izin (BLOB surat dokter — terpisah agar header tetap ringan)
+-- 3c. Lampiran izin (BLOB fisik — 1 file disimpan 1x tanpa duplikasi)
 CREATE TABLE IF NOT EXISTS `tpengajuan_ijin_lampiran` (
   `lamp_id`          int(11)      NOT NULL AUTO_INCREMENT,
-  `pj_tiket`         varchar(20)  NULL DEFAULT NULL COMMENT 'TIK.YYYYMM.NNNN (NULL = belum terkait)',
   `lamp_upload_nik`  varchar(20)  NOT NULL COMMENT 'NIK yang mengunggah',
   `lamp_nama`        varchar(255) NULL DEFAULT NULL COMMENT 'Nama file asli',
   `lamp_mime`        varchar(100) NULL DEFAULT NULL COMMENT 'image/jpeg, image/png, ...',
@@ -303,49 +281,44 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_ijin_lampiran` (
   `lamp_data`        mediumblob   NOT NULL COMMENT 'Isi file (maks 16MB)',
   `lamp_dibuat_pada` datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`lamp_id`),
-  KEY `idx_lamp_tiket` (`pj_tiket`)
+  KEY `idx_lamp_upload_nik` (`lamp_upload_nik`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
-  COMMENT='Lampiran izin (foto surat dokter) — BLOB terpisah';
+  COMMENT='Lampiran izin (foto surat dokter) — BLOB fisik terpisah';
 
--- 3d. Header pengajuan lembur
+-- 3d. Tautan lampiran ke tiket izin (many-to-many: mendukung multi-foto & berbagi antar tiket pecahan)
+CREATE TABLE IF NOT EXISTS `tpengajuan_ijin_lampiran_link` (
+  `pj_tiket` varchar(20) NOT NULL COMMENT 'TIK.YYYYMM.NNNN',
+  `lamp_id`  int(11)     NOT NULL COMMENT 'FK logis ke tpengajuan_ijin_lampiran.lamp_id',
+  PRIMARY KEY (`pj_tiket`, `lamp_id`),
+  KEY `idx_lamp_link_id` (`lamp_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
+  COMMENT='Relasi tiket izin ke lampiran BLOB (0 duplikasi BLOB)';
+
+-- 3e. Header pengajuan lembur (ramping 14 kolom; jejak tahap di tpengajuan_approval)
 CREATE TABLE IF NOT EXISTS `tpengajuan_lembur` (
-  `pl_tiket`           varchar(20)  NOT NULL COMMENT 'Nomor tiket: TIK.LMM.YYYYMM.NNNN',
-  `pl_tipe`            varchar(10)  NOT NULL DEFAULT 'mandiri' COMMENT 'mandiri | kolektif',
-  `pl_pengaju_nik`     varchar(20)  NOT NULL COMMENT 'NIK pengaju',
-  `pl_tanggal_buat`    datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `pl_tanggal`         date         NULL DEFAULT NULL COMMENT 'Tanggal lembur (umumnya untuk kolektif)',
-  `pl_pab_kode`        varchar(10)  NULL DEFAULT NULL COMMENT 'Kode pabrik/unit',
-  `pl_bagian`          varchar(100) NULL DEFAULT NULL,
-  `pl_jenis_kerja`     varchar(100) NULL DEFAULT NULL,
-  `pl_otorisasi_by`    varchar(30)  NULL DEFAULT NULL COMMENT 'NIK pemberi otorisasi atasan (tanggal jadul)',
-  `pl_otorisasi_pada`  datetime     NULL DEFAULT NULL COMMENT 'Waktu otorisasi diterima',
-  `pl_status`          varchar(20)  NOT NULL DEFAULT 'menunggu_atasan'
-                       COMMENT 'menunggu_atasan | menunggu_manager | menunggu_hrd | diterima | ditolak',
-  `pl_status_atasan`   tinyint(4)   NOT NULL DEFAULT 0 COMMENT '0 menunggu, 1 setuju, 2 tolak',
-  `pl_by_atasan`       varchar(20)  NULL DEFAULT NULL,
-  `pl_tgl_atasan`      datetime     NULL DEFAULT NULL,
-  `pl_catatan_atasan`  varchar(200) NULL DEFAULT NULL,
-  `pl_status_manager`  tinyint(4)   NOT NULL DEFAULT 0 COMMENT '0 menunggu, 1 setuju, 2 tolak',
-  `pl_by_manager`      varchar(20)  NULL DEFAULT NULL,
-  `pl_tgl_manager`     datetime     NULL DEFAULT NULL,
-  `pl_catatan_manager` varchar(200) NULL DEFAULT NULL,
-  `pl_status_hrd`      tinyint(4)   NOT NULL DEFAULT 0 COMMENT '0 menunggu, 1 setuju, 2 tolak',
-  `pl_by_hrd`          varchar(20)  NULL DEFAULT NULL,
-  `pl_tgl_hrd`         datetime     NULL DEFAULT NULL,
-  `pl_catatan_hrd`     varchar(200) NULL DEFAULT NULL,
+  `pl_tiket`              varchar(20)  NOT NULL COMMENT 'Nomor tiket: TIK.LMM.YYYYMM.NNNN',
+  `pl_tipe`               varchar(10)  NOT NULL DEFAULT 'mandiri' COMMENT 'mandiri | kolektif',
+  `pl_pengaju_nik`        varchar(20)  NOT NULL COMMENT 'NIK pengaju',
+  `pl_tanggal_buat`       datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `pl_tanggal`            date         NULL DEFAULT NULL COMMENT 'Tanggal lembur (umumnya untuk kolektif)',
+  `pl_pab_kode`           varchar(10)  NULL DEFAULT NULL COMMENT 'Kode pabrik/unit',
+  `pl_bagian`             varchar(100) NULL DEFAULT NULL,
+  `pl_jenis_kerja`        varchar(100) NULL DEFAULT NULL,
+  `pl_status`             varchar(20)  NOT NULL DEFAULT 'menunggu_atasan'
+                          COMMENT 'menunggu_atasan | menunggu_manager | menunggu_hrd | diterima | ditolak | dibatalkan | sebagian',
+  `pl_approver_nik`       varchar(20)  NULL DEFAULT NULL COMMENT 'NIK atasan/manager aktif yang sedang menunggu memproses',
+  `pl_approver_level`     tinyint(4)   NOT NULL DEFAULT 1 COMMENT 'Urutan tingkat atasan saat ini (1, 2, 3, ...)',
+  `pl_hrd_ubah_by`        varchar(30)  NULL DEFAULT NULL COMMENT 'User HRD terakhir yang memverifikasi/mengubah data',
+  `pl_hrd_ubah_pada`      datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir HRD mengubah data pengajuan',
+  `pl_hrd_ubah_ringkasan` varchar(255) NULL DEFAULT NULL COMMENT 'Ringkasan perubahan data oleh HRD (untuk notifikasi)',
+  `pl_diedit_pada`        datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir pengaju mengedit pengajuan sebelum diproses atasan',
   PRIMARY KEY (`pl_tiket`),
   KEY `idx_pl_pengaju` (`pl_pengaju_nik`),
   KEY `idx_pl_status` (`pl_status`),
+  KEY `idx_pl_approver` (`pl_approver_nik`, `pl_status`),
   KEY `idx_pl_tanggal` (`pl_tanggal`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Header pengajuan lembur - app-owned';
-
--- Pastikan kolom otorisasi ada bila tabel sudah pernah dibuat dari versi lama
-ALTER TABLE `tpengajuan_lembur`
-  ADD COLUMN IF NOT EXISTS `pl_otorisasi_by`   varchar(30) NULL DEFAULT NULL
-    COMMENT 'NIK pemberi otorisasi atasan (lewat 2 hari)' AFTER `pl_jenis_kerja`,
-  ADD COLUMN IF NOT EXISTS `pl_otorisasi_pada` datetime    NULL DEFAULT NULL
-    COMMENT 'Waktu otorisasi diterima' AFTER `pl_otorisasi_by`;
 
 -- 3e. Detail pengajuan lembur (per NIK per tanggal)
 CREATE TABLE IF NOT EXISTS `tpengajuan_lembur_dtl` (
@@ -374,7 +347,7 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_approval` (
   `pa_jenis`   varchar(10)  NOT NULL COMMENT 'ijin | lembur',
   `pa_tiket`   varchar(20)  NOT NULL COMMENT 'Nomor tiket pengajuan',
   `pa_nik`     varchar(20)  NOT NULL COMMENT 'NIK karyawan yang diputuskan',
-  `pa_tahap`   varchar(10)  NOT NULL COMMENT 'atasan | manager | hrd',
+  `pa_tahap`   varchar(10)  NOT NULL COMMENT 'atasan | atasan_1..N | manager | direktur | hrd',
   `pa_status`  tinyint(4)   NOT NULL COMMENT '1 = setuju, 2 = tolak',
   `pa_alasan`  varchar(50)  NULL DEFAULT NULL COMMENT 'Alasan penolakan (1. Tidak Sesuai / 2. Melewati Jam)',
   `pa_catatan` varchar(200) NULL DEFAULT NULL,
@@ -387,15 +360,7 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_approval` (
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Jejak approval per NIK (atasan/manager/hrd) - app-owned';
 
--- 4b. Counter nomor dokumen (IJN.YYYYMM.NNNN / LEM.YYYYMM.NNNN).
-CREATE TABLE IF NOT EXISTS `tnomor_dokumen` (
-  `nd_prefix`   varchar(12) NOT NULL COMMENT 'Contoh: LEM.202611. / IJN.202611.',
-  `nd_terakhir` int(11)     NOT NULL DEFAULT 0 COMMENT 'Counter terakhir yang sudah dipakai',
-  PRIMARY KEY (`nd_prefix`)
-) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
-  COMMENT='Counter nomor dokumen IJN/LEM - app-owned';
-
--- 4c. Riwayat reset/perubahan password mobile karyawan (dipakai HRIS Reset Password Mobile).
+-- 4b. Riwayat reset/perubahan password mobile karyawan (dipakai HRIS Reset Password Mobile).
 CREATE TABLE IF NOT EXISTS `tpwd_mobile_log` (
   `lg_id`         int(11)      NOT NULL AUTO_INCREMENT,
   `lg_nik`        varchar(20)  NOT NULL COMMENT 'Pemilik akun (tkaryawan.kar_Nik)',
@@ -442,10 +407,8 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- Selesai.
 -- Verifikasi cepat (opsional):
 --   SHOW TABLES LIKE 'tpengajuan_%';
---   SHOW TABLES LIKE 'tnomor_dokumen';
 --   SHOW TABLES LIKE 'tpwd_mobile_log';
 --   SHOW COLUMNS FROM tijin LIKE 'no_tiket';
---   SHOW COLUMNS FROM tpabrik LIKE 'manager';
 --   SHOW COLUMNS FROM tkaryawan LIKE 'pwd_mobile%';
 --   SELECT m.men_id, m.men_nama, h.hak_user_kode, h.hak_men_edit
 --     FROM tmenu m LEFT JOIN thakuser h ON h.hak_men_id = m.men_id

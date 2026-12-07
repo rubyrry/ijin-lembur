@@ -42,7 +42,8 @@ function spesifikasi(jenisId) {
             : !pakaiJam2
                 ? 'Jenis ini hanya memakai jam awal (jam akhir disimpan 00:00:00).'
                 : 'Jenis ini memakai jam awal dan jam akhir.',
-        lampiran_wajib_sakit: true,
+        lampiran_wajib_sakit: false,
+        lampiran_opsional: true,
         keterangan_options: KETERANGAN,
         alasan_wajib: false, // HRIS: alasan tidak divalidasi wajib
         boleh_rentang_tanggal: true,
@@ -164,15 +165,22 @@ r.get('/karyawan-info', async (req, res, next) => {
     }
 })
 
-/** GET /master/departemen?pabrik= — opsi filter departemen (pola getDepartemenOptions HRIS). */
+/** GET /master/departemen?pabrik=&jabatan= — opsi filter departemen (pola getDepartemenOptions HRIS). */
 r.get('/departemen', async (req, res, next) => {
     try {
-        const pabrik = String(req.query.pabrik || '')
+        const pabrik = String(req.query.pabrik || '').trim()
+        const jabatan = String(req.query.jabatan || '').trim()
+        let where = 'WHERE k.kar_status_aktif = 1 AND k.kar_pab_kode = ?'
+        const params = [pabrik]
+        if (jabatan) {
+            where += ' AND k.kar_jab_kode = ?'
+            params.push(jabatan)
+        }
         const [rows] = await pool.query(
             `SELECT DISTINCT d.dep_kode AS kode, d.dep_nama AS nama
              FROM tdepartemen d INNER JOIN tkaryawan k ON k.kar_dep_kode = d.dep_kode
-             WHERE k.kar_pab_kode = ? ORDER BY d.dep_nama`,
-            [pabrik]
+             ${where} ORDER BY d.dep_nama`,
+            params
         )
         success(res, rows)
     } catch (err) {
@@ -180,9 +188,30 @@ r.get('/departemen', async (req, res, next) => {
     }
 })
 
-/** GET /master/jabatan — opsi filter jabatan. */
-r.get('/jabatan', async (_req, res, next) => {
+/** GET /master/jabatan?pabrik=&departemen= — opsi filter jabatan. */
+r.get('/jabatan', async (req, res, next) => {
     try {
+        const pabrik = String(req.query.pabrik || '').trim()
+        const departemen = String(req.query.departemen || '').trim()
+        if (pabrik || departemen) {
+            let where = 'WHERE k.kar_status_aktif = 1'
+            const params = []
+            if (pabrik) {
+                where += ' AND k.kar_pab_kode = ?'
+                params.push(pabrik)
+            }
+            if (departemen) {
+                where += ' AND k.kar_dep_kode = ?'
+                params.push(departemen)
+            }
+            const [rows] = await pool.query(
+                `SELECT DISTINCT j.jab_kode AS kode, j.jab_nama AS nama
+                 FROM tjabatan j INNER JOIN tkaryawan k ON k.kar_jab_kode = j.jab_kode
+                 ${where} ORDER BY j.jab_nama`,
+                params
+            )
+            return success(res, rows)
+        }
         const [rows] = await pool.query(
             'SELECT jab_kode AS kode, jab_nama AS nama FROM tjabatan ORDER BY jab_nama'
         )
@@ -195,14 +224,24 @@ r.get('/jabatan', async (_req, res, next) => {
 /** GET /master/bagian?pabrik=&jabatan=&departemen= — opsi filter bagian. */
 r.get('/bagian', async (req, res, next) => {
     try {
-        const pabrik = String(req.query.pabrik || '')
-        const jabatan = String(req.query.jabatan || '')
-        const departemen = String(req.query.departemen || '')
+        const pabrik = String(req.query.pabrik || '').trim()
+        const jabatan = String(req.query.jabatan || '').trim()
+        const departemen = String(req.query.departemen || '').trim()
+        let where = `WHERE k.kar_status_aktif = 1 AND k.kar_pab_kode = ?
+                     AND k.kar_bagian IS NOT NULL AND k.kar_bagian <> ''`
+        const params = [pabrik]
+        if (jabatan) {
+            where += ' AND k.kar_jab_kode = ?'
+            params.push(jabatan)
+        }
+        if (departemen) {
+            where += ' AND k.kar_dep_kode = ?'
+            params.push(departemen)
+        }
         const [rows] = await pool.query(
             `SELECT DISTINCT k.kar_bagian AS nama FROM tkaryawan k
-             WHERE k.kar_pab_kode = ? AND k.kar_jab_kode LIKE ? AND k.kar_dep_kode LIKE ?
-               AND k.kar_bagian IS NOT NULL AND k.kar_bagian <> '' ORDER BY k.kar_bagian LIMIT 200`,
-            [pabrik, `%${jabatan}%`, `%${departemen}%`]
+             ${where} ORDER BY k.kar_bagian LIMIT 200`,
+            params
         )
         success(res, rows.map((r) => r.nama))
     } catch (err) {

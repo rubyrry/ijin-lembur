@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 88 88">
+  <defs>
+    <clipPath id="fav-hdr-clip">
+      <path d="M10 29 C10 22.9 14.9 18 21 18 L67 18 C73.1 18 78 22.9 78 29 L78 36 L10 36 Z" />
+    </clipPath>
+  </defs>
+  <!-- Body kalender -->
+  <rect x="10" y="18" width="68" height="64" rx="11" fill="#EDF4FB" />
+  <!-- Header kalender -->
+  <path d="M10 29 C10 22.9 14.9 18 21 18 L67 18 C73.1 18 78 22.9 78 29 L78 36 L10 36 Z" fill="#134471" />
+  <!-- Cincin U rapat (V1B) -->
+  <g clip-path="url(#fav-hdr-clip)">
+    <path d="M 22.6 17.5 L 22.6 23.6 A 4.4 4.4 0 0 0 31.4 23.6 L 31.4 17.5" fill="#0D2D4E" stroke="#0D2D4E" stroke-width="6.2" stroke-linejoin="round" />
+    <path d="M 22.6 17.5 L 22.6 23.6 A 4.4 4.4 0 0 0 31.4 23.6 L 31.4 17.5" fill="none" stroke="#8AB8E6" stroke-width="2.4" stroke-linecap="butt" />
+    <path d="M 56.6 17.5 L 56.6 23.6 A 4.4 4.4 0 0 0 65.4 23.6 L 65.4 17.5" fill="#0D2D4E" stroke="#0D2D4E" stroke-width="6.2" stroke-linejoin="round" />
+    <path d="M 56.6 17.5 L 56.6 23.6 A 4.4 4.4 0 0 0 65.4 23.6 L 65.4 17.5" fill="none" stroke="#8AB8E6" stroke-width="2.4" stroke-linecap="butt" />
+  </g>
+  <rect x="24.4" y="9.5" width="5.2" height="15.2" rx="2.6" fill="#134471" />
+  <rect x="58.4" y="9.5" width="5.2" height="15.2" rx="2.6" fill="#134471" />
+  <!-- Grid tanggal -->
+  <rect x="33" y="42" width="10" height="10" rx="1.6" fill="#154572" />
+  <rect x="47" y="42" width="10" height="10" rx="1.6" fill="#154572" />
+  <rect x="61" y="42" width="10" height="10" rx="1.6" fill="#4A90E2" />
+  <rect x="19" y="56" width="10" height="10" rx="1.6" fill="#154572" />
+  <rect x="33" y="56" width="10" height="10" rx="1.6" fill="#4A90E2" />
+  <rect x="47" y="56" width="10" height="10" rx="1.6" fill="#4A90E2" />
+  <rect x="19" y="69" width="10" height="9" rx="1.6" fill="#4A90E2" />
+  <rect x="33" y="69" width="10" height="9" rx="1.6" fill="#4A90E2" />
+  <!-- Badge jam + centang -->
+  <circle cx="67" cy="68" r="24" fill="#FFFFFF" />
+  <circle cx="67" cy="68" r="19.5" fill="#4A90E2" stroke="#123A61" stroke-width="4.2" />
+  <line x1="67" y1="51.5" x2="67" y2="55.5" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
+  <line x1="67" y1="80.5" x2="67" y2="84.5" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
+  <line x1="50.5" y1="68" x2="54.5" y2="68" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
+  <line x1="79.5" y1="68" x2="83.5" y2="68" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
+  <path d="M59.5 68.5 L64.8 73.6 L75.5 62.5" fill="none" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

@@ -41,6 +41,10 @@ function isoLokal(tahun: number, bulanIndex: number, hari: number): string {
   return `${y}-${m}-${t}`;
 }
 
+export function tanggalHariIni(now = new Date()): string {
+  return isoLokal(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
 const GELAR_AKRONIM = new Set([
   "SE", "SH", "ST", "SP", "SS", "SM", "SKM", "SIP", "SAG", "SPI", "SPT", "STP",
   "SPD", "SPSI", "SSOS", "SAK", "SMN", "SKOM", "SHUM", "SHUT", "SKEP", "SFARM", "SGZ", "STR", "STRT",

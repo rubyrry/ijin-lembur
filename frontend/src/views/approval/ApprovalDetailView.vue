@@ -1,16 +1,24 @@
 <template>
   <div>
-    <div v-if="galat" class="notif notif-gagal">
+    <div v-if="galat && !data" class="notif notif-gagal">
       {{ galat }}
       <button class="tautan-kecil" @click="muat">Coba lagi</button>
     </div>
-    <div v-if="pesan" class="notif notif-sukses">
-      <div>{{ pesan }}</div>
-      <div v-if="waUrl" class="notif-aksi">
-        <a :href="waUrl" target="_blank" rel="noopener" class="tautan-kecil">Buka WhatsApp</a>
+    <div v-if="memuat && !data" class="skeleton-stack" aria-busy="true" aria-label="Memuat detail pengajuan">
+      <div class="skeleton-card">
+        <div class="skeleton-row">
+          <div class="skeleton" style="width: 60px; height: 22px" />
+          <div class="skeleton" style="width: 120px; height: 24px" />
+        </div>
+        <div class="skeleton" style="width: 55%; height: 18px" />
+        <div class="skeleton" style="width: 100%; height: 14px" />
+        <div class="skeleton" style="width: 85%; height: 14px" />
+      </div>
+      <div class="skeleton-card">
+        <div class="skeleton" style="width: 45%; height: 16px" />
+        <div class="skeleton" style="width: 100%; height: 52px" />
       </div>
     </div>
-    <div v-if="memuat && !data" class="kosong">Memuat detail pengajuan...</div>
 
     <template v-else-if="data">
       <div class="kartu">
@@ -43,10 +51,6 @@
           <span class="k">Jam</span>
           <span class="v">{{ teksJam }}</span>
         </div>
-        <div v-if="jenis === 'ijin' && keteranganLabel" class="profil-baris">
-          <span class="k">Keterangan</span>
-          <span class="v">{{ keteranganLabel }}</span>
-        </div>
         <div class="profil-baris">
           <span class="k">Tipe</span>
           <span class="v">
@@ -61,84 +65,98 @@
         </div>
       </div>
 
-      <template v-if="data.lampiran">
-        <div class="judul-bagian">Lampiran</div>
+      <div v-if="statusValue === 'dibatalkan'" class="notif notif-info" role="alert">
+        <strong>Dibatalkan Pengaju:</strong> Pengajuan ini telah dibatalkan oleh pengaju sehingga
+        tidak perlu diproses.
+      </div>
+      <div v-else-if="dieditPada" class="notif notif-peringatan" role="alert">
+        <strong>Diperbarui Pengaju:</strong> Data pengajuan ini sempat diedit oleh pengaju pada
+        <strong>{{ formatWaktuPada(dieditPada) }}</strong>. Mohon periksa kembali detail di atas
+        sebelum menyetujui (bisa berbeda dari pesan WhatsApp sebelumnya).
+      </div>
+
+      <template v-if="daftarLampiran.length > 0">
+        <div class="judul-bagian">
+          Lampiran{{ daftarLampiran.length > 1 ? ` (${daftarLampiran.length} Foto)` : "" }}
+        </div>
         <div class="kartu">
-          <div class="lampiran-meta">
-            <span>{{ data.lampiran.nama }} · {{ ukuran(data.lampiran.ukuran) }}</span>
-          </div>
-          <div v-if="galatLampiran" class="notif notif-gagal" style="margin-top: 8px">
-            {{ galatLampiran }}
-          </div>
-          <div
-            v-else-if="lampiranUrl && String(data.lampiran.mime || '').startsWith('image/')"
-            class="lampiran-frame"
-          >
-            <img
-              :src="lampiranUrl"
-              alt="Lampiran pengajuan"
-              class="gambar-lampiran"
-              title="Klik untuk memperbesar"
-              @click="pratinjauPenuh = true"
-            />
-          </div>
-          <div v-if="lampiranUrl" class="lampiran-actions">
-            <button
-              v-if="String(data.lampiran.mime || '').startsWith('image/')"
-              type="button"
-              class="btn-lampiran btn-lampiran-primary"
-              @click="pratinjauPenuh = true"
+          <div v-for="l in daftarLampiran" :key="l.id" class="lampiran-entry">
+            <div class="lampiran-meta">
+              <span>{{ l.nama }} · {{ ukuran(l.ukuran) }}</span>
+            </div>
+            <div v-if="lampiranGalat[l.id]" class="notif notif-gagal" style="margin-top: 8px">
+              {{ lampiranGalat[l.id] }}
+            </div>
+            <div
+              v-else-if="lampiranUrls[l.id] && String(l.mime || '').startsWith('image/')"
+              class="lampiran-frame"
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="15 3 21 3 21 9" />
-                <polyline points="9 21 3 21 3 15" />
-                <line x1="21" y1="3" x2="14" y2="10" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-              </svg>
-              Perbesar
-            </button>
-            <a
-              :href="lampiranUrl"
-              :download="data.lampiran.nama || 'lampiran'"
-              class="btn-lampiran"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
-              Unduh
-            </a>
+              <img
+                :src="lampiranUrls[l.id]"
+                :alt="l.nama || 'Lampiran pengajuan'"
+                class="gambar-lampiran"
+                title="Klik untuk memperbesar"
+                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+              />
+            </div>
+            <div v-if="lampiranUrls[l.id]" class="lampiran-actions">
+              <button
+                v-if="String(l.mime || '').startsWith('image/')"
+                type="button"
+                class="btn-lampiran btn-lampiran-primary"
+                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+                Perbesar
+              </button>
+              <a
+                :href="lampiranUrls[l.id]"
+                :download="l.nama || 'lampiran'"
+                class="btn-lampiran"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                Unduh
+              </a>
+            </div>
           </div>
         </div>
         <div
-          v-if="pratinjauPenuh && lampiranUrl"
+          v-if="pratinjauAktif"
           class="lampiran-lightbox"
           role="dialog"
           aria-modal="true"
           aria-label="Pratinjau lampiran"
-          @click.self="pratinjauPenuh = false"
+          @click.self="pratinjauAktif = null"
         >
-          <img :src="lampiranUrl" :alt="data.lampiran.nama || 'Lampiran pengajuan'" />
-          <button type="button" class="lampiran-lightbox-tutup" @click="pratinjauPenuh = false">
+          <img :src="pratinjauAktif.url" :alt="pratinjauAktif.nama" />
+          <button type="button" class="lampiran-lightbox-tutup" @click="pratinjauAktif = null">
             Tutup
           </button>
         </div>
       </template>
 
       <div v-if="!bisaProses" class="notif notif-info">
-        Pengajuan ini tidak berada pada tahap {{ labelPeran }} (status:
+        Pengajuan ini tidak sedang menunggu tindakan Anda (status:
         {{ statusLabel }}). Tidak ada aksi yang bisa dilakukan.
       </div>
-      <div v-if="bisaBagikanKeManager" style="margin-bottom: 12px">
-        <p v-if="tujuanWaManager" class="wa-tujuan">
-          Kirim ke: <strong>{{ tujuanWaManager }}</strong>
+      <div v-if="bisaBagikanBerikutnya" style="margin-bottom: 12px">
+        <p v-if="tujuanWaBerikutnya" class="wa-tujuan">
+          Kirim ke: <strong>{{ tujuanWaBerikutnya }}</strong>
         </p>
-        <button type="button" class="btn btn-wa" @click="bagikanKeManager">
+        <button type="button" class="btn btn-wa" @click="bagikanBerikutnya">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M20.52 3.48A11.82 11.82 0 0 0 12.06 0C5.48 0 .12 5.36.12 11.94c0 2.1.55 4.16 1.6 5.97L0 24l6.26-1.64a11.9 11.9 0 0 0 5.8 1.48h.01c6.58 0 11.94-5.36 11.94-11.94 0-3.19-1.24-6.19-3.49-8.42zM12.07 21.82h-.01a9.87 9.87 0 0 1-5.04-1.38l-.36-.21-3.71.97.99-3.62-.24-.37a9.87 9.87 0 0 1-1.52-5.27c0-5.46 4.44-9.9 9.9-9.9 2.64 0 5.13 1.03 7 2.9a9.83 9.83 0 0 1 2.9 7c0 5.46-4.44 9.88-9.91 9.88zm5.43-7.41c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.64.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.2-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.69.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35z" />
           </svg>
-          Bagikan ke Manager via WhatsApp
+          Bagikan ke {{ nextApprover?.is_manager ? "Manager" : "Atasan Berikutnya" }} via WhatsApp
         </button>
       </div>
 
@@ -149,17 +167,17 @@
       </div>
 
       <component
-        :is="bisaPilihBanyak && !sudahSetuju(k.nik) ? 'label' : 'div'"
+        :is="bisaPilihBanyak && !sudahDiputuskan(k.nik) ? 'label' : 'div'"
         v-for="k in daftar"
         :key="k.nik"
         class="pilih-item"
         :class="{
-          terpilih: bisaPilihBanyak && !sudahSetuju(k.nik) && dipilih.includes(k.nik),
-          terkunci: !bisaPilihBanyak || sudahSetuju(k.nik),
+          terpilih: bisaPilihBanyak && !sudahDiputuskan(k.nik) && dipilih.includes(k.nik),
+          terkunci: !bisaPilihBanyak || sudahDiputuskan(k.nik),
         }"
       >
         <input
-          v-if="bisaPilihBanyak && !sudahSetuju(k.nik)"
+          v-if="bisaPilihBanyak && !sudahDiputuskan(k.nik)"
           type="checkbox"
           :checked="dipilih.includes(k.nik)"
           @change="toggle(k.nik)"
@@ -219,32 +237,37 @@
               <button
                 class="btn"
                 style="background: var(--merah)"
-                :disabled="proses || !alasan"
+                :disabled="proses || !alasan || (bisaPilihBanyak && dipilih.length === 0)"
                 @click="kirim('tolak')"
               >
-                {{ proses ? "Memproses..." : "Tolak Pengajuan" }}
+                {{ proses ? "Memproses..." : labelTombolTolak }}
               </button>
             </div>
           </template>
 
           <template v-else>
-            <p v-if="perluTeruskanKeManager && tujuanWaManager" class="wa-tujuan">
-              Kirim ke: <strong>{{ tujuanWaManager }}</strong>
+            <div v-if="data.next_terputus && data.next_terputus_alasan" class="notif notif-peringatan" style="margin-bottom: 10px">
+              {{ data.next_terputus_alasan }} Setelah Anda menyetujui, tiket akan menunggu pengaturan atasan oleh HRD (atau diproses langsung di HRIS).
+            </div>
+            <p v-if="perluTeruskanBerikutnya && tujuanWaBerikutnya" class="wa-tujuan">
+              Kirim ke: <strong>{{ tujuanWaBerikutnya }}</strong>
             </p>
             <button
               class="btn"
+              :class="{ 'btn-wa': perluTeruskanBerikutnya }"
               :disabled="proses || dipilih.length === 0"
               @click="kirim('setuju')"
             >
+              <Icon v-if="perluTeruskanBerikutnya && !proses" name="whatsapp" style="width: 18px; height: 18px" />
               {{ labelTombolSetuju }}
             </button>
             <button
               class="btn btn-arus"
               style="margin-top: 8px; color: var(--merah); border-color: var(--merah)"
-              :disabled="proses"
+              :disabled="proses || (bisaPilihBanyak && dipilih.length === 0)"
               @click="modeTolak = true"
             >
-              Tolak Pengajuan
+              {{ labelTombolTolak }}
             </button>
           </template>
         </div>
@@ -254,14 +277,14 @@
         <div class="judul-bagian">Riwayat Keputusan</div>
         <div class="timeline">
           <div
-            v-for="(k, idx) in riwayatKeputusan"
-            :key="k.kunci"
+            v-for="(t, idx) in riwayatKeputusan"
+            :key="t.kunci"
             class="timeline-item"
-            :class="k.status === 'setuju' ? 'is-done' : 'is-rejected'"
+            :class="t.visual === 'done' ? 'is-done' : 'is-rejected'"
           >
             <div class="timeline-rail">
               <span class="timeline-dot" aria-hidden="true">
-                <svg v-if="k.status === 'setuju'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-if="t.visual === 'done'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
                 <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -272,7 +295,7 @@
               <span
                 v-if="idx < riwayatKeputusan.length - 1"
                 class="timeline-line"
-                :class="k.status === 'setuju' ? 'fill-full' : ''"
+                :class="t.visual === 'done' ? 'fill-full' : ''"
                 aria-hidden="true"
               >
                 <span class="timeline-line-fill" />
@@ -280,31 +303,59 @@
             </div>
             <div class="timeline-isi">
               <div class="atas">
-                <span class="nomor">{{ k.tahapLabel }}</span>
-                <span
-                  class="badge"
-                  :class="k.status === 'setuju' ? 'badge-diterima' : 'badge-ditolak'"
-                >
-                  {{ k.status === "setuju" ? "Setuju" : "Tolak" }}<template v-if="k.karyawan.length > 1"> · {{ k.karyawan.length }} Orang</template>
-                </span>
+                <span class="nomor">{{ t.tahapLabel }}</span>
+                <span class="badge" :class="t.badgeClass">{{ t.badgeText }}</span>
               </div>
-              <div class="riwayat-grid">
+              <div v-if="t.subBlok.length > 1" class="timeline-sub-list">
+                <div
+                  v-for="sub in t.subBlok"
+                  :key="sub.kunci"
+                  class="timeline-sub"
+                  :class="sub.status === 'setuju' ? 'is-ok' : 'is-no'"
+                >
+                  <div class="timeline-sub-head">
+                    <span class="timeline-sub-title">
+                      {{ sub.status === "setuju" ? "✓" : "✕" }} {{ sub.statusLabel }}<template v-if="sub.karyawan.length > 0"> · {{ sub.karyawan.length }} Orang</template>{{ sub.status === "setuju" ? (t.tahap === "hrd" ? "" : " · Lanjut") : " · Berhenti" }}
+                    </span>
+                    <span v-if="sub.pada" class="timeline-sub-time">{{ sub.pada }}</span>
+                  </div>
+                  <div class="riwayat-grid">
+                    <span class="riwayat-lbl">Oleh</span>
+                    <span class="riwayat-val">{{ sub.oleh }}</span>
+                    <template v-if="sub.alasan">
+                      <span class="riwayat-lbl">Alasan</span>
+                      <span class="riwayat-val">{{ sub.alasan }}</span>
+                    </template>
+                    <template v-if="sub.catatan">
+                      <span class="riwayat-lbl">Catatan</span>
+                      <span class="riwayat-val">{{ sub.catatan }}</span>
+                    </template>
+                    <template v-if="sub.karyawan.length">
+                      <span class="riwayat-lbl">Karyawan</span>
+                      <div class="riwayat-val riwayat-kar-list">
+                        <span v-for="(nama, j) in sub.karyawan" :key="j">{{ nama }}</span>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </div>
+              <div v-else-if="t.subBlok[0]" class="riwayat-grid">
                 <span class="riwayat-lbl">Oleh</span>
-                <span class="riwayat-val">{{ k.oleh }}</span>
+                <span class="riwayat-val">{{ t.subBlok[0].oleh }}</span>
                 <span class="riwayat-lbl">Waktu</span>
-                <span class="riwayat-val">{{ k.pada }}</span>
-                <template v-if="k.alasan">
+                <span class="riwayat-val">{{ t.subBlok[0].pada }}</span>
+                <template v-if="t.subBlok[0].alasan">
                   <span class="riwayat-lbl">Alasan</span>
-                  <span class="riwayat-val">{{ k.alasan }}</span>
+                  <span class="riwayat-val">{{ t.subBlok[0].alasan }}</span>
                 </template>
-                <template v-if="k.catatan">
+                <template v-if="t.subBlok[0].catatan">
                   <span class="riwayat-lbl">Catatan</span>
-                  <span class="riwayat-val">{{ k.catatan }}</span>
+                  <span class="riwayat-val">{{ t.subBlok[0].catatan }}</span>
                 </template>
-                <template v-if="k.karyawan.length">
+                <template v-if="t.subBlok[0].karyawan.length">
                   <span class="riwayat-lbl">Karyawan</span>
                   <div class="riwayat-val riwayat-kar-list">
-                    <span v-for="(nama, j) in k.karyawan" :key="j">{{ nama }}</span>
+                    <span v-for="(nama, j) in t.subBlok[0].karyawan" :key="j">{{ nama }}</span>
                   </div>
                 </template>
               </div>
@@ -322,12 +373,20 @@ import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 import api, { pesanError } from "@/api/axios";
 import StatusBadge from "@/components/StatusBadge.vue";
-import { buatUrlWhatsapp, labelTujuanWa } from "@/composables/useWhatsapp";
+import Icon from "@/components/Icons.vue";
+import { useToast } from "@/composables/useToast";
+import {
+  arahkanTabWhatsapp,
+  buatUrlWhatsapp,
+  labelTujuanWa,
+  siapkanTabWhatsapp,
+} from "@/composables/useWhatsapp";
 import { BULAN_PENUH, formatNama, formatTanggalDMY, formatTanggalHariDMY } from "@/utils/periode";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const toast = useToast();
 
 const peran = computed(() => String(route.params.peran || "atasan"));
 const jenis = computed(() => String(route.params.jenis || "ijin"));
@@ -336,11 +395,15 @@ const tiket = computed(() => String(route.params.tiket || ""));
 const data = ref<any>(null);
 const memuat = ref(false);
 const galat = ref("");
-const pesan = ref("");
-const waUrl = ref("");
-const lampiranUrl = ref("");
-const galatLampiran = ref("");
-const pratinjauPenuh = ref(false);
+const lampiranUrls = ref<Record<number, string>>({});
+const lampiranGalat = ref<Record<number, string>>({});
+const pratinjauAktif = ref<{ url: string; nama: string } | null>(null);
+const daftarLampiran = computed<any[]>(() => {
+  if (Array.isArray(data.value?.lampiran_list) && data.value.lampiran_list.length > 0) {
+    return data.value.lampiran_list;
+  }
+  return data.value?.lampiran ? [data.value.lampiran] : [];
+});
 
 const dipilih = ref<string[]>([]);
 const catatan = ref("");
@@ -349,6 +412,9 @@ const modeTolak = ref(false);
 const proses = ref(false);
 
 const statusKey = computed(() => (jenis.value === "ijin" ? "pj_status" : "pl_status"));
+const dieditPada = computed(() =>
+  data.value ? (jenis.value === "ijin" ? data.value.pj_diedit_pada : data.value.pl_diedit_pada) : null
+);
 const statusValue = computed(() => String(data.value?.[statusKey.value] || ""));
 const statusLabel = computed(
   () => data.value?.status_label || data.value?.[`${statusKey.value}_label`] || statusValue.value
@@ -356,63 +422,79 @@ const statusLabel = computed(
 const statusTahap = computed(() =>
   peran.value === "atasan" ? "menunggu_atasan" : "menunggu_manager"
 );
-const bisaProses = computed(() => !!data.value && statusValue.value === statusTahap.value);
-const atasanSekaligusManager = computed(() => {
-  if (peran.value !== "atasan" || !data.value) return false;
-  const mgrNik = String(data.value.pengaju?.manager_nik || "").trim();
-  const loginNik = String(auth.profil?.nik || "").trim();
-  return !!mgrNik && !!loginNik && mgrNik === loginNik;
+const bisaProses = computed(() =>
+  data.value?.bisa_proses !== undefined
+    ? Boolean(data.value.bisa_proses)
+    : !!data.value && statusValue.value === statusTahap.value
+);
+const tahapAktif = computed(() => String(data.value?.tahap_aktif || peran.value));
+const labelPeran = computed(
+  () =>
+    String(data.value?.tahap_aktif_label || "").trim() ||
+    (peran.value === "manager" ? "Manager" : "Atasan")
+);
+const nextApprover = computed<any>(() => data.value?.next_approver || null);
+const perluTeruskanBerikutnya = computed(
+  () => peran.value === "atasan" && Boolean(nextApprover.value)
+);
+const jumlahDisetujuiTahap = computed(() => {
+  let c = 0;
+  for (const a of petaApproval.value.values()) {
+    if (Number(a.pa_status) === 1) c++;
+  }
+  return c;
 });
-const labelPeran = computed(() =>
-  atasanSekaligusManager.value
-    ? "Atasan / Manager"
-    : peran.value === "manager"
-      ? "Manager"
-      : "Atasan"
-);
-const perluTeruskanKeManager = computed(
-  () => peran.value === "atasan" && !atasanSekaligusManager.value
-);
-const bisaBagikanKeManager = computed(
+const bisaBagikanBerikutnya = computed(
   () =>
     !!data.value &&
-    perluTeruskanKeManager.value &&
-    statusValue.value === "menunggu_manager"
+    perluTeruskanBerikutnya.value &&
+    jumlahDisetujuiTahap.value > 0 &&
+    ["menunggu_atasan", "menunggu_manager"].includes(statusValue.value)
 );
-const tujuanWaManager = computed(() =>
-  data.value
-    ? labelTujuanWa("Manager", data.value.pengaju?.manager_nama, data.value.pengaju?.manager_jenkel)
-    : ""
-);
+const tujuanWaBerikutnya = computed(() => {
+  const n = nextApprover.value;
+  if (!n) return "";
+  const peranLbl = n.is_manager ? "Manager" : n.jab_nama || "Atasan";
+  return labelTujuanWa(peranLbl, n.nama, n.jenkel);
+});
 const labelTombolSetuju = computed(() => {
   if (proses.value) return "Memproses...";
-  if (perluTeruskanKeManager.value) {
+  if (perluTeruskanBerikutnya.value) {
     return daftar.value.length <= 1
       ? "Setujui & Bagikan ke WhatsApp"
       : `Setujui ${dipilih.value.length} Karyawan & Bagikan ke WhatsApp`;
   }
   return daftar.value.length <= 1 ? "Setujui" : `Setujui ${dipilih.value.length} Karyawan`;
 });
+const labelTombolTolak = computed(() =>
+  daftar.value.length <= 1 ? "Tolak Pengajuan" : `Tolak ${dipilih.value.length} Karyawan`
+);
 const daftar = computed<any[]>(() => data.value?.daftar_karyawan || []);
 const bisaPilihBanyak = computed(() => bisaProses.value && daftar.value.length > 1);
+
+function cocokTahapIni(paTahap: unknown): boolean {
+  const t = String(paTahap || "");
+  if (t === tahapAktif.value) return true;
+  if (tahapAktif.value === "atasan_1" && t === "atasan") return true;
+  return false;
+}
 
 const petaApproval = computed(() => {
   const m = new Map<string, any>();
   for (const a of data.value?.approval || []) {
-    if (String(a.pa_tahap) === peran.value) m.set(String(a.pa_nik), a);
+    if (cocokTahapIni(a.pa_tahap)) m.set(String(a.pa_nik), a);
   }
   return m;
 });
-
-const KETERANGAN: Record<number, string> = {
-  0: "Sakit",
-  1: "Ijin",
-  2: "Alpha",
-  3: "Lain Lain",
-};
-const keteranganLabel = computed(() => {
-  if (!data.value || jenis.value !== "ijin") return "";
-  return KETERANGAN[Number(data.value.pj_keterangan)] || "";
+const petaTolakSebelum = computed(() => {
+  const m = new Map<string, any>();
+  for (const a of data.value?.approval || []) {
+    const t = String(a.pa_tahap || "");
+    if (!cocokTahapIni(t) && t !== "hrd" && Number(a.pa_status) === 2) {
+      m.set(String(a.pa_nik), a);
+    }
+  }
+  return m;
 });
 
 function tanggalDari(nilai: any) {
@@ -498,32 +580,55 @@ function ukuran(n: unknown) {
 }
 
 function kosongkanLampiran() {
-  if (lampiranUrl.value) {
-    URL.revokeObjectURL(lampiranUrl.value);
-    lampiranUrl.value = "";
+  for (const url of Object.values(lampiranUrls.value)) {
+    if (url) URL.revokeObjectURL(url);
   }
+  lampiranUrls.value = {};
+  lampiranGalat.value = {};
+  pratinjauAktif.value = null;
 }
 
 async function muatLampiran() {
-  galatLampiran.value = "";
   kosongkanLampiran();
-  const id = data.value?.lampiran?.id;
-  if (!id) return;
-  try {
-    const res = await api.get(`/pengajuan/ijin/lampiran/${id}`, {
-      responseType: "blob",
-    });
-    lampiranUrl.value = URL.createObjectURL(res.data);
-  } catch (err) {
-    galatLampiran.value = pesanError(err);
-  }
+  const list = daftarLampiran.value;
+  if (list.length === 0) return;
+  await Promise.all(
+    list.map(async (l: any) => {
+      try {
+        const res = await api.get(`/pengajuan/ijin/lampiran/${l.id}`, {
+          responseType: "blob",
+        });
+        lampiranUrls.value = {
+          ...lampiranUrls.value,
+          [l.id]: URL.createObjectURL(res.data),
+        };
+      } catch (err) {
+        lampiranGalat.value = {
+          ...lampiranGalat.value,
+          [l.id]: pesanError(err),
+        };
+      }
+    })
+  );
 }
 
 function labelTahap(t: string) {
   if (t === "atasan") return "Atasan";
+  const m = /^atasan_(\d+)$/.exec(t);
+  if (m) return `Atasan ${m[1]}`;
   if (t === "manager") return "Manager";
+  if (t === "direktur") return "Direktur";
   if (t === "hrd") return "HRD";
   return t;
+}
+function urutanTahap(t: string) {
+  if (t === "atasan") return 1;
+  const m = /^atasan_(\d+)$/.exec(t);
+  if (m) return Number(m[1]);
+  if (t === "manager") return 50;
+  if (t === "direktur") return 60;
+  if (t === "hrd") return 99;
+  return 40;
 }
 function formatNamaNik(nama: unknown, nik: unknown) {
   const n = formatNama(nama);
@@ -546,58 +651,115 @@ function labelOlehApproval(a: any) {
 
 const riwayatKeputusan = computed(() => {
   const list: any[] = data.value?.approval || [];
-  const urutan: Record<string, number> = { atasan: 1, manager: 2, hrd: 3 };
+  const punyaAtasan1 = list.some((a) => String(a.pa_tahap || "") === "atasan_1");
+  const normTahap = (t: string) => (t === "atasan" && punyaAtasan1 ? "atasan_1" : t);
+
   const sorted = [...list].sort((a, b) => {
-    const t = String(a.pa_pada || "").localeCompare(String(b.pa_pada || ""));
-    if (t !== 0) return t;
-    return (urutan[String(a.pa_tahap)] || 9) - (urutan[String(b.pa_tahap)] || 9);
+    const u = urutanTahap(normTahap(String(a.pa_tahap || ""))) - urutanTahap(normTahap(String(b.pa_tahap || "")));
+    if (u !== 0) return u;
+    return String(a.pa_pada || "").localeCompare(String(b.pa_pada || ""));
   });
 
-  const grup = new Map<string, any>();
+  const perTahap = new Map<string, { tahap: string; tahapLabel: string; subMap: Map<string, any> }>();
   for (const a of sorted) {
+    const tahap = normTahap(String(a.pa_tahap || ""));
+    let grpTahap = perTahap.get(tahap);
+    if (!grpTahap) {
+      grpTahap = {
+        tahap,
+        tahapLabel: a.pa_tahap_label || labelTahap(tahap),
+        subMap: new Map(),
+      };
+      perTahap.set(tahap, grpTahap);
+    }
+
     const status = Number(a.pa_status) === 1 ? "setuju" : "tolak";
     const alasanTeks = bersihAlasan(a.pa_alasan).trim();
     const catatanTeks = bersihAlasan(a.pa_catatan).trim();
     const by = String(a.pa_by || "").trim();
     const pada = String(a.pa_pada || "").trim();
-    const kunci = [a.pa_tahap, status, alasanTeks, catatanTeks, by, pada].join("|");
+    const kunci = [tahap, status, alasanTeks, catatanTeks, by, pada].join("|");
 
-    let item = grup.get(kunci);
-    if (!item) {
-      item = {
+    let sub = grpTahap.subMap.get(kunci);
+    if (!sub) {
+      const autoAcc = status === "setuju" && catatanTeks.startsWith("Disetujui otomatis (");
+      sub = {
         kunci,
-        tahapLabel: labelTahap(String(a.pa_tahap || "")),
         status,
+        statusLabel: status === "setuju" ? (autoAcc ? "Disetujui otomatis" : "Setuju") : "Tolak",
         oleh: labelOlehApproval(a),
         pada: formatWaktuPada(a.pa_pada),
+        padaRaw: pada,
         alasan: alasanTeks,
         catatan: catatanTeks,
         karyawan: [] as string[],
       };
-      grup.set(kunci, item);
+      grpTahap.subMap.set(kunci, sub);
     }
-    item.karyawan.push(labelKaryawanApproval(a));
+    sub.karyawan.push(labelKaryawanApproval(a));
   }
-  return [...grup.values()];
+
+  return [...perTahap.values()].map((t) => {
+    const subBlok = [...t.subMap.values()].sort((a, b) => {
+      if (a.status !== b.status) return a.status === "setuju" ? -1 : 1;
+      return String(a.padaRaw || "").localeCompare(String(b.padaRaw || ""));
+    });
+    const nSetuju = subBlok
+      .filter((s) => s.status === "setuju")
+      .reduce((sum, s) => sum + s.karyawan.length, 0);
+    const nTolak = subBlok
+      .filter((s) => s.status === "tolak")
+      .reduce((sum, s) => sum + s.karyawan.length, 0);
+
+    let badgeText: string;
+    let badgeClass: string;
+    if (nSetuju > 0 && nTolak > 0) {
+      badgeText = `${nSetuju} Setuju · ${nTolak} Tolak`;
+      badgeClass = "badge-campur";
+    } else if (subBlok.length === 1) {
+      const s = subBlok[0];
+      badgeText = `${s.statusLabel}${s.karyawan.length > 1 ? ` · ${s.karyawan.length} Orang` : ""}`;
+      badgeClass = s.status === "setuju" ? "badge-diterima" : "badge-ditolak";
+    } else if (nSetuju > 0) {
+      badgeText = `Setuju · ${nSetuju} Orang`;
+      badgeClass = "badge-diterima";
+    } else {
+      badgeText = `Tolak · ${nTolak} Orang`;
+      badgeClass = "badge-ditolak";
+    }
+
+    return {
+      kunci: t.tahap,
+      tahap: t.tahap,
+      tahapLabel: t.tahapLabel,
+      visual: nSetuju > 0 ? "done" : "rejected",
+      badgeText,
+      badgeClass,
+      subBlok,
+    };
+  });
 });
 function bersihAlasan(v: unknown) {
   return String(v || "").replace(/^[12]\.\s*/, "");
 }
 
-function sudahSetuju(nik: string) {
-  return Number(petaApproval.value.get(String(nik))?.pa_status) === 1;
+function sudahDiputuskan(nik: string) {
+  const key = String(nik);
+  return petaApproval.value.has(key) || petaTolakSebelum.value.has(key);
 }
 function statusKaryawan(nik: string) {
-  const a = petaApproval.value.get(String(nik));
-  if (!a) return "";
-  return Number(a.pa_status) === 1 ? "Disetujui" : "Ditolak";
+  const key = String(nik);
+  const a = petaApproval.value.get(key);
+  if (a) return Number(a.pa_status) === 1 ? "Disetujui" : "Ditolak";
+  if (petaTolakSebelum.value.has(key)) return "Ditolak tahap sebelumnya";
+  return "";
 }
 function badgeKaryawan(nik: string) {
   return statusKaryawan(nik) === "Disetujui" ? "badge-diterima" : "badge-ditolak";
 }
 
 function toggle(nik: string) {
-  if (!bisaProses.value || sudahSetuju(nik)) return;
+  if (!bisaProses.value || sudahDiputuskan(nik)) return;
   const i = dipilih.value.indexOf(nik);
   if (i >= 0) dipilih.value = dipilih.value.filter((x) => x !== nik);
   else dipilih.value = [...dipilih.value, nik];
@@ -605,7 +767,7 @@ function toggle(nik: string) {
 function pilihSemua() {
   dipilih.value = daftar.value
     .map((k) => String(k.nik))
-    .filter((n) => !sudahSetuju(n));
+    .filter((n) => !sudahDiputuskan(n));
 }
 
 async function muat() {
@@ -618,7 +780,7 @@ async function muat() {
     data.value = res.data;
     dipilih.value = (data.value.daftar_karyawan || [])
       .map((k: any) => String(k.nik))
-      .filter((n: string) => !sudahSetuju(n));
+      .filter((n: string) => !sudahDiputuskan(n));
     await muatLampiran();
   } catch (err) {
     galat.value = pesanError(err);
@@ -628,78 +790,87 @@ async function muat() {
   }
 }
 
-function buatTautanWaManager(): string {
+function buatTautanWaBerikutnya(jumlahKaryawan?: number): string {
   const d = data.value;
-  if (!d) return "";
+  const n = nextApprover.value;
+  if (!d || !n) return "";
   return buatUrlWhatsapp({
     jenis: jenis.value === "lembur" ? "Lembur" : "Izin",
     tiket: tiket.value,
     tipe: (jenis.value === "ijin" ? d.pj_tipe : d.pl_tipe) === "kolektif" ? "kolektif" : "mandiri",
-    status: "menunggu_manager",
+    status: n.is_manager ? "menunggu_manager" : "menunggu_atasan",
     pengajuNama: d.pengaju?.nama || "",
     pengajuNik: String(d.pengaju?.nik || ""),
     diteruskanOlehNama: auth.profil?.nama || "",
-    penerimaNama: d.pengaju?.manager_nama || null,
-    penerimaJenkel: d.pengaju?.manager_jenkel ?? null,
+    penerimaNama: n.nama || null,
+    penerimaJenkel: n.jenkel ?? null,
     tanggal: teksTanggalIso.value,
     jenisIzin: jenis.value === "ijin" ? String(d.jenis_nama || "") : undefined,
-    keterangan: jenis.value === "ijin" ? keteranganLabel.value : undefined,
     rincian: jenis.value === "lembur" ? String(d.jenis_nama || "") : undefined,
     alasan: String(d.pj_alasan || "").trim(),
-    jumlahKaryawan: daftar.value.length,
-    adaLampiran: !!d.lampiran,
+    jumlahKaryawan: jumlahKaryawan || jumlahDisetujuiTahap.value || daftar.value.length,
+    adaLampiran: daftarLampiran.value.length > 0,
   });
 }
 
-function bagikanKeManager() {
-  const url = buatTautanWaManager();
+function bagikanBerikutnya() {
+  const url = buatTautanWaBerikutnya(jumlahDisetujuiTahap.value || daftar.value.length);
   if (!url) return;
-  waUrl.value = url;
   window.open(url, "_blank", "noopener");
 }
 
 async function kirim(aksi: "setuju" | "tolak") {
   if (proses.value || !bisaProses.value) return;
-  if (aksi === "setuju" && dipilih.value.length === 0) {
-    galat.value = "Pilih minimal satu karyawan yang disetujui";
+  if (dipilih.value.length === 0) {
+    toast.error(
+      aksi === "setuju"
+        ? "Pilih minimal satu karyawan yang disetujui."
+        : "Pilih minimal satu karyawan yang ditolak."
+    );
     return;
   }
   if (aksi === "tolak" && !alasan.value) {
-    galat.value = "Alasan penolakan wajib dipilih";
+    toast.error("Alasan penolakan wajib dipilih.");
     return;
   }
 
+  const akanBukaWa = aksi === "setuju" && perluTeruskanBerikutnya.value;
+  const jumlahAksi = dipilih.value.length;
+  const urlWaSiap = akanBukaWa ? buatTautanWaBerikutnya(jumlahAksi) : "";
+  const tabWa = urlWaSiap ? siapkanTabWhatsapp() : null;
+
   proses.value = true;
   galat.value = "";
-  pesan.value = "";
-  waUrl.value = "";
   try {
     const body: Record<string, unknown> = {
       aksi,
       catatan: catatan.value.trim(),
+      niks: dipilih.value,
     };
-    if (aksi === "setuju") body.niks = dipilih.value;
-    else body.alasan = alasan.value;
+    if (aksi === "tolak") body.alasan = alasan.value;
 
     const { data: res } = await api.post(
       `/approval/${peran.value}/${jenis.value}/${encodeURIComponent(tiket.value)}`,
       body
     );
-    pesan.value = res.message || "Keputusan tersimpan";
+    const teksSukses = res.message || "Keputusan tersimpan";
     modeTolak.value = false;
     catatan.value = "";
-    const lanjutWaManager =
-      peran.value === "atasan" &&
-      aksi === "setuju" &&
-      !!res?.data?.lengkap &&
-      String(res?.data?.status || "") === "menunggu_manager";
-    await muat();
-    if (lanjutWaManager) {
-      bagikanKeManager();
+    if (akanBukaWa && urlWaSiap) {
+      arahkanTabWhatsapp(tabWa, urlWaSiap);
+    } else if (tabWa && !tabWa.closed) {
+      tabWa.close();
     }
+    toast.success(
+      teksSukses,
+      urlWaSiap ? 6000 : 4500,
+      urlWaSiap ? [{ label: "Buka WhatsApp", href: urlWaSiap }] : undefined
+    );
+    await muat();
     await Promise.allSettled([auth.muatNotifikasi(), auth.muatDashboard()]);
   } catch (err) {
-    galat.value = pesanError(err);
+    if (tabWa && !tabWa.closed) tabWa.close();
+    toast.error(pesanError(err));
   } finally {
     proses.value = false;
   }

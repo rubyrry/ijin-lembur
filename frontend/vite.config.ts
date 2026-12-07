@@ -20,10 +20,6 @@ export default defineConfig({
         target: "http://localhost:4010",
         changeOrigin: true,
       },
-      "/lampiran": {
-        target: "http://localhost:4010",
-        changeOrigin: true,
-      },
     },
   },
 });

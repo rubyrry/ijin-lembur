@@ -11,10 +11,10 @@
         <router-link to="/" class="sb-brand">
           <span class="sb-logo-frame">
             <img
-              src="/img/logo_izin_lembur.png"
+              src="/img/logo_izin_lembur.svg"
               alt="Logo Izin &amp; Lembur"
-              width="32"
-              height="32"
+              width="31"
+              height="31"
               class="sb-logo-img"
             />
           </span>
@@ -121,6 +121,12 @@
         >
           <Icon name="user" size="md" />
           <span v-show="!collapsed" class="sb-link-text">Profil Saya</span>
+          <span
+            v-if="auth.profil?.masih_password_awal"
+            class="pwd-alert-dot"
+            title="Segera ganti password awal Anda"
+            aria-label="Perlu ganti password awal"
+          />
         </router-link>
       </nav>
 
@@ -162,8 +168,6 @@
         </div>
 
         <div class="topbar-right">
-          <span class="role-chip">{{ auth.labelRole }}</span>
-
           <button
             type="button"
             class="topbar-icon-btn theme-toggle-btn"
@@ -196,7 +200,14 @@
             class="avatar-link"
             :aria-label="`Profil ${auth.profil?.nama || 'saya'}`"
           >
-            <span class="avatar-circle" aria-hidden="true">{{ inisial }}</span>
+            <span class="avatar-circle" aria-hidden="true">
+              {{ inisial }}
+              <span
+                v-if="auth.profil?.masih_password_awal"
+                class="avatar-pwd-dot"
+                title="Segera ganti password awal Anda"
+              />
+            </span>
             <span class="avatar-name">{{ namaDepan }}</span>
           </router-link>
         </div>
@@ -485,21 +496,20 @@ watch(
 .sb-logo-frame {
   width: 38px;
   height: 38px;
-  border-radius: 50%;
+  border-radius: 10px;
   background: #ffffff;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28), 0 2px 8px rgba(14, 37, 61, 0.25);
+  box-shadow: 0 2px 8px rgba(14, 37, 61, 0.28);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  padding: 2px;
+  padding: 3px;
   overflow: hidden;
 }
 
 .sb-logo-img {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
+  width: 31px;
+  height: 31px;
   object-fit: contain;
   display: block;
 }
@@ -809,6 +819,7 @@ watch(
 }
 
 .avatar-circle {
+  position: relative;
   width: 36px;
   height: 36px;
   border-radius: 999px;
@@ -820,6 +831,27 @@ watch(
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.pwd-alert-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px var(--bg-surface);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.avatar-pwd-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #f59e0b;
+  border: 2px solid var(--bg-surface);
 }
 
 .avatar-name {

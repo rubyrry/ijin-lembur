@@ -5,7 +5,22 @@
       <button class="tautan-kecil" @click="muat">Coba lagi</button>
     </div>
 
-    <div v-if="memuat && !data" class="kosong">Memuat detail pengajuan...</div>
+    <div v-if="memuat && !data" class="skeleton-stack" aria-busy="true" aria-label="Memuat detail pengajuan">
+      <div class="skeleton-card">
+        <div class="skeleton-row">
+          <div class="skeleton" style="width: 60px; height: 22px" />
+          <div class="skeleton" style="width: 120px; height: 24px" />
+        </div>
+        <div class="skeleton" style="width: 55%; height: 18px" />
+        <div class="skeleton" style="width: 100%; height: 14px" />
+        <div class="skeleton" style="width: 85%; height: 14px" />
+        <div class="skeleton" style="width: 70%; height: 14px" />
+      </div>
+      <div class="skeleton-card">
+        <div class="skeleton" style="width: 45%; height: 16px" />
+        <div class="skeleton" style="width: 100%; height: 48px" />
+      </div>
+    </div>
 
     <template v-else-if="data">
       <div class="kartu">
@@ -14,7 +29,11 @@
             <span class="type-tag" :class="data.jenis === 'lembur' ? 'tag-lembur' : 'tag-izin'">
               {{ data.jenis_label }}
             </span>
-            <StatusBadge size="sm" :status="statusTiket" :label="data.status_label" />
+            <StatusBadge
+              size="sm"
+              :status="statusTiket"
+              :label="statusTiket === 'dibatalkan' ? (sayaPengaju ? 'Dibatalkan oleh Anda' : 'Dibatalkan') : data.status_label"
+            />
           </div>
           <div class="detail-head-tiket">{{ data.tiket }}</div>
         </div>
@@ -60,22 +79,74 @@
         </div>
       </div>
 
-      <div v-if="data.bisa_edit" class="notif notif-info">
-        Pengajuan masih <strong>menunggu Atasan</strong> dan belum diproses. Anda dapat
-        mengubah data pengajuan.
+      <div
+        v-if="data.rantai_terputus && data.peringatan_atasan && !['diterima', 'ditolak', 'dibatalkan', 'sebagian', 'menunggu_hrd'].includes(statusTiket)"
+        class="notif notif-peringatan"
+        role="alert"
+      >
+        <strong>Atasan Belum Diatur / Tidak Aktif:</strong> {{ data.peringatan_atasan }}
+        Tiket tetap tercatat dan dapat diproses langsung oleh HRD dari HRIS.
+      </div>
+
+      <div v-if="hrdUbahInfo" class="notif notif-info">
+        Data pengajuan diperbarui oleh <strong>{{ hrdUbahInfo.oleh }}</strong>
+        <template v-if="hrdUbahInfo.pada"> pada {{ hrdUbahInfo.pada }}</template>.
+        <div v-if="hrdUbahInfo.ringkasan" style="margin-top: 2px">{{ hrdUbahInfo.ringkasan }}</div>
+      </div>
+
+      <div v-if="statusTiket === 'dibatalkan'" class="notif notif-info">
+        Pengajuan ini telah <strong>dibatalkan oleh {{ sayaPengaju ? "Anda" : "pengaju" }}</strong>.
+        Bila sebelumnya sudah mengirim tautan via WhatsApp, pastikan atasan juga sudah dikabari.
+      </div>
+      <div v-else-if="data.bisa_edit" class="notif notif-info">
+        Pengajuan masih <strong>menunggu {{ statusTiket === "menunggu_manager" ? "Manager" : "Atasan" }}</strong> dan belum diproses. Anda dapat
+        mengubah atau membatalkan pengajuan.
       </div>
       <div v-else-if="statusTiket === 'menunggu_atasan'" class="notif notif-info">
         Pengajuan sudah diproses Atasan (sebagian/seluruhnya), sehingga edit dikunci.
       </div>
 
       <div v-if="data.bisa_edit || bisaBagikanWa" class="aksi-baris" style="margin-bottom: 12px">
-        <button v-if="data.bisa_edit" type="button" class="btn" @click="edit">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 20h9" />
-            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-          </svg>
-          Edit Pengajuan
-        </button>
+        <div v-if="data.bisa_edit" class="aksi-edit-batal">
+          <button type="button" class="btn" @click="edit">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+            Edit Pengajuan
+          </button>
+          <button
+            type="button"
+            class="btn btn-batal-outline"
+            :disabled="membatalkan"
+            @click="toggleKonfirmasiBatal"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+            </svg>
+            Batalkan
+          </button>
+        </div>
+        <div v-if="konfirmasiBatal && data.bisa_edit" ref="konfirmasiBatalEl" class="kartu konfirmasi-batal-box">
+          <div class="konfirmasi-batal-judul">Batalkan pengajuan ini?</div>
+          <p class="konfirmasi-batal-ket">
+            Pengajuan akan ditandai <strong>Dibatalkan oleh Anda</strong> dan hilang dari antrean atasan.
+            <template v-if="daftarLampiran.length > 0"> Lampiran foto juga akan dihapus.</template>
+            Bila sebelumnya sudah mengirim tautan via WhatsApp, jangan lupa kabari atasan bahwa pengajuan ini dibatalkan.
+          </p>
+          <div class="konfirmasi-batal-aksi">
+            <button type="button" class="btn btn-sekunder" :disabled="membatalkan" @click="konfirmasiBatal = false">
+              Tidak
+            </button>
+            <button type="button" class="btn btn-bahaya" :disabled="membatalkan" @click="batalkanPengajuan">
+              {{ membatalkan ? "Membatalkan..." : "Ya, Batalkan" }}
+            </button>
+          </div>
+        </div>
         <div v-if="bisaBagikanWa" style="width: 100%">
           <p v-if="tujuanWa" class="wa-tujuan">
             Kirim ke: <strong>{{ tujuanWa }}</strong>
@@ -88,21 +159,21 @@
           </button>
         </div>
       </div>
-      <!-- Tahapan approval -->
+      <!-- Tahapan & riwayat persetujuan -->
       <div class="judul-bagian">Tahapan Persetujuan</div>
       <div class="timeline">
         <div
-          v-for="(t, idx) in tahapanTampil"
-          :key="t.tahap"
+          v-for="(item, idx) in tahapanTampil"
+          :key="item.kunci"
           class="timeline-item"
-          :class="`is-${t.visual}`"
+          :class="`is-${item.visual}`"
         >
           <div class="timeline-rail">
             <span class="timeline-dot" aria-hidden="true">
-              <svg v-if="t.visual === 'done'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+              <svg v-if="item.visual === 'done'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
-              <svg v-else-if="t.visual === 'rejected'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+              <svg v-else-if="item.visual === 'rejected'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
@@ -110,7 +181,7 @@
             <span
               v-if="idx < tahapanTampil.length - 1"
               class="timeline-line"
-              :class="`fill-${t.lineFill}`"
+              :class="`fill-${item.lineFill}`"
               aria-hidden="true"
             >
               <span class="timeline-line-fill" />
@@ -118,80 +189,71 @@
           </div>
           <div class="timeline-isi">
             <div class="atas">
-              <span class="nomor">{{ t.label }}</span>
-              <span class="badge" :class="t.badgeClass">{{ t.badgeText }}</span>
+              <span class="nomor">{{ item.label }}</span>
+              <span class="badge" :class="item.badgeClass">{{ item.badgeText }}</span>
             </div>
-            <div class="meta" v-if="t.oleh_nama || t.oleh_nik">
-              Oleh: {{ formatNama(t.oleh_nama) || t.oleh_nik }}
+            <div v-if="item.subBlok.length" class="timeline-sub-list">
+              <div
+                v-for="sub in item.subBlok"
+                :key="sub.kunci"
+                class="timeline-sub"
+                :class="`is-${sub.tipe}`"
+              >
+                <div class="timeline-sub-head">
+                  <span class="timeline-sub-title">{{ sub.judul }}</span>
+                  <span v-if="sub.waktu" class="timeline-sub-time">{{ sub.waktu }}</span>
+                </div>
+                <div v-if="sub.grid" class="riwayat-grid">
+                  <template v-if="sub.grid.oleh">
+                    <span class="riwayat-lbl">Oleh</span>
+                    <span class="riwayat-val">{{ sub.grid.oleh }}</span>
+                  </template>
+                  <template v-if="sub.grid.alasan">
+                    <span class="riwayat-lbl">Alasan</span>
+                    <span class="riwayat-val">{{ sub.grid.alasan }}</span>
+                  </template>
+                  <template v-if="sub.grid.catatan">
+                    <span class="riwayat-lbl">Catatan</span>
+                    <span class="riwayat-val">{{ sub.grid.catatan }}</span>
+                  </template>
+                  <template v-if="sub.grid.karyawan.length">
+                    <span class="riwayat-lbl">Karyawan</span>
+                    <div class="riwayat-val riwayat-kar-list">
+                      <span v-for="(nama, j) in sub.grid.karyawan" :key="j">{{ nama }}</span>
+                    </div>
+                  </template>
+                </div>
+                <div v-else-if="sub.keterangan" class="meta">{{ sub.keterangan }}</div>
+              </div>
             </div>
-            <div class="meta" v-if="t.pada">Pada: {{ waktu(t.pada) }}</div>
-            <div class="meta" v-if="t.catatan">Catatan: {{ bersihAlasan(t.catatan) }}</div>
-            <div class="meta" v-if="t.visual === 'stopped'">Tidak diproses karena ditolak di tahap sebelumnya.</div>
-            <div class="meta" v-else-if="t.status === 'menunggu'">Belum diproses.</div>
+            <div v-else-if="item.grid" class="riwayat-grid">
+              <template v-if="item.grid.oleh">
+                <span class="riwayat-lbl">Oleh</span>
+                <span class="riwayat-val">{{ item.grid.oleh }}</span>
+              </template>
+              <template v-if="item.grid.waktu">
+                <span class="riwayat-lbl">Waktu</span>
+                <span class="riwayat-val">{{ item.grid.waktu }}</span>
+              </template>
+              <template v-if="item.grid.alasan">
+                <span class="riwayat-lbl">Alasan</span>
+                <span class="riwayat-val">{{ item.grid.alasan }}</span>
+              </template>
+              <template v-if="item.grid.catatan">
+                <span class="riwayat-lbl">Catatan</span>
+                <span class="riwayat-val">{{ item.grid.catatan }}</span>
+              </template>
+              <template v-if="item.grid.karyawan.length">
+                <span class="riwayat-lbl">Karyawan</span>
+                <div class="riwayat-val riwayat-kar-list">
+                  <span v-for="(nama, j) in item.grid.karyawan" :key="j">{{ nama }}</span>
+                </div>
+              </template>
+            </div>
+            <div v-else-if="item.keterangan" class="meta">{{ item.keterangan }}</div>
           </div>
         </div>
       </div>
-
-      <!-- Keputusan rinci (per aksi, dikelompokkan per keputusan) -->
-      <template v-if="(data.keputusan || []).length > 0">
-        <div class="judul-bagian">Riwayat Keputusan</div>
-        <div class="timeline">
-          <div
-            v-for="(k, idx) in data.keputusan"
-            :key="idx"
-            class="timeline-item"
-            :class="k.status === 'setuju' ? 'is-done' : 'is-rejected'"
-          >
-            <div class="timeline-rail">
-              <span class="timeline-dot" aria-hidden="true">
-                <svg v-if="k.status === 'setuju'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-              </span>
-              <span
-                v-if="idx < data.keputusan.length - 1"
-                class="timeline-line"
-                :class="k.status === 'setuju' ? 'fill-full' : ''"
-                aria-hidden="true"
-              >
-                <span class="timeline-line-fill" />
-              </span>
-            </div>
-            <div class="timeline-isi">
-              <div class="atas">
-                <span class="nomor">{{ k.tahap_label }}</span>
-                <span class="badge" :class="k.status === 'setuju' ? 'badge-diterima' : 'badge-ditolak'">
-                  {{ k.status_label }}<template v-if="(k.niks?.length || k.jumlah_nik) > 1"> · {{ k.niks?.length || k.jumlah_nik }} Orang</template>
-                </span>
-              </div>
-              <div class="riwayat-grid">
-                <span class="riwayat-lbl">Oleh</span>
-                <span class="riwayat-val">{{ formatOleh(k.oleh_nama, k.oleh_nik) }}</span>
-                <span class="riwayat-lbl">Waktu</span>
-                <span class="riwayat-val">{{ waktu(k.pada) }}</span>
-                <template v-if="k.alasan">
-                  <span class="riwayat-lbl">Alasan</span>
-                  <span class="riwayat-val">{{ bersihAlasan(k.alasan) }}</span>
-                </template>
-                <template v-if="k.catatan">
-                  <span class="riwayat-lbl">Catatan</span>
-                  <span class="riwayat-val">{{ bersihAlasan(k.catatan) }}</span>
-                </template>
-                <template v-if="k.niks?.length">
-                  <span class="riwayat-lbl">Karyawan</span>
-                  <div class="riwayat-val riwayat-kar-list">
-                    <span v-for="(nama, j) in daftarNamaNik(k.niks)" :key="j">{{ nama }}</span>
-                  </div>
-                </template>
-              </div>
-            </div>
-          </div>
-        </div>
-      </template>
 
       <!-- Karyawan -->
       <div class="judul-bagian">Karyawan ({{ daftar.length }})</div>
@@ -220,63 +282,70 @@
       </div>
 
       <!-- Lampiran -->
-      <template v-if="data.lampiran">
-        <div class="judul-bagian">Lampiran</div>
+      <template v-if="daftarLampiran.length > 0">
+        <div class="judul-bagian">
+          Lampiran{{ daftarLampiran.length > 1 ? ` (${daftarLampiran.length} Foto)` : "" }}
+        </div>
         <div class="kartu">
-          <div class="lampiran-meta">
-            <span>{{ data.lampiran.nama }} · {{ ukuran(data.lampiran.ukuran) }}</span>
-          </div>
-          <div v-if="galatLampiran" class="notif notif-gagal" style="margin-top: 8px">
-            {{ galatLampiran }}
-          </div>
-          <div v-else-if="lampiranGambar" class="lampiran-frame">
-            <img
-              :src="lampiranUrl"
-              alt="Lampiran pengajuan"
-              class="gambar-lampiran"
-              title="Klik untuk memperbesar"
-              @click="pratinjauPenuh = true"
-            />
-          </div>
-          <div v-if="lampiranUrl" class="lampiran-actions">
-            <button
-              v-if="lampiranGambar"
-              type="button"
-              class="btn-lampiran btn-lampiran-primary"
-              @click="pratinjauPenuh = true"
+          <div v-for="l in daftarLampiran" :key="l.id" class="lampiran-entry">
+            <div class="lampiran-meta">
+              <span>{{ l.nama }} · {{ ukuran(l.ukuran) }}</span>
+            </div>
+            <div v-if="lampiranGalat[l.id]" class="notif notif-gagal" style="margin-top: 8px">
+              {{ lampiranGalat[l.id] }}
+            </div>
+            <div
+              v-else-if="lampiranUrls[l.id] && String(l.mime || '').startsWith('image/')"
+              class="lampiran-frame"
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="15 3 21 3 21 9" />
-                <polyline points="9 21 3 21 3 15" />
-                <line x1="21" y1="3" x2="14" y2="10" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-              </svg>
-              Perbesar
-            </button>
-            <a
-              :href="lampiranUrl"
-              :download="data.lampiran.nama || 'lampiran'"
-              class="btn-lampiran"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
-              Unduh
-            </a>
+              <img
+                :src="lampiranUrls[l.id]"
+                :alt="l.nama || 'Lampiran pengajuan'"
+                class="gambar-lampiran"
+                title="Klik untuk memperbesar"
+                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+              />
+            </div>
+            <div v-if="lampiranUrls[l.id]" class="lampiran-actions">
+              <button
+                v-if="String(l.mime || '').startsWith('image/')"
+                type="button"
+                class="btn-lampiran btn-lampiran-primary"
+                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 3 21 3 21 9" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+                Perbesar
+              </button>
+              <a
+                :href="lampiranUrls[l.id]"
+                :download="l.nama || 'lampiran'"
+                class="btn-lampiran"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                Unduh
+              </a>
+            </div>
           </div>
         </div>
         <div
-          v-if="pratinjauPenuh && lampiranUrl"
+          v-if="pratinjauAktif"
           class="lampiran-lightbox"
           role="dialog"
           aria-modal="true"
           aria-label="Pratinjau lampiran"
-          @click.self="pratinjauPenuh = false"
+          @click.self="pratinjauAktif = null"
         >
-          <img :src="lampiranUrl" :alt="data.lampiran.nama || 'Lampiran pengajuan'" />
-          <button type="button" class="lampiran-lightbox-tutup" @click="pratinjauPenuh = false">
+          <img :src="pratinjauAktif.url" :alt="pratinjauAktif.nama" />
+          <button type="button" class="lampiran-lightbox-tutup" @click="pratinjauAktif = null">
             Tutup
           </button>
         </div>
@@ -286,7 +355,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import api, { pesanError } from "@/api/axios";
 import StatusBadge from "@/components/StatusBadge.vue";
@@ -304,18 +373,19 @@ const tiket = computed(() => String(route.params.tiket || ""));
 const data = ref<any>(null);
 const memuat = ref(false);
 const galat = ref("");
-const galatLampiran = ref("");
-const lampiranUrl = ref("");
-const pratinjauPenuh = ref(false);
+const lampiranUrls = ref<Record<number, string>>({});
+const lampiranGalat = ref<Record<number, string>>({});
+const pratinjauAktif = ref<{ url: string; nama: string } | null>(null);
 
 const daftar = computed<any[]>(() => data.value?.daftar_karyawan || []);
+const daftarLampiran = computed<any[]>(() => {
+  if (Array.isArray(data.value?.lampiran_list) && data.value.lampiran_list.length > 0) {
+    return data.value.lampiran_list;
+  }
+  return data.value?.lampiran ? [data.value.lampiran] : [];
+});
 const statusTiket = computed(() =>
   String(data.value?.status || data.value?.pj_status || data.value?.pl_status || "")
-);
-const lampiranGambar = computed(
-  () =>
-    !!lampiranUrl.value &&
-    String(data.value?.lampiran?.mime || "").startsWith("image/")
 );
 const rentangIso = computed(() => {
   const a = String(data.value?.tanggal_mulai || "").slice(0, 10);
@@ -334,28 +404,20 @@ const bisaBagikanWa = computed(() => {
   );
   const sayaPengaju = pengajuNik === String(auth.profil?.nik || "");
   if (!sayaPengaju) return false;
-  if (st === "menunggu_atasan") return true;
-  if (st === "menunggu_manager") {
-    // Hanya tampil bagi pengaju tanpa atasan langsung; bila Atasan sudah menyetujui, Atasan yang meneruskan via WA.
-    const sudahDiputusAtasan = (data.value.keputusan || []).some(
-      (k: any) => String(k.tahap) === "atasan"
-    );
-    return !sudahDiputusAtasan;
-  }
-  return false;
+  if (!["menunggu_atasan", "menunggu_manager"].includes(st)) return false;
+  if (!data.value.approver_saat_ini) return false;
+  const sudahDiputus = (data.value.keputusan || []).some(
+    (k: any) =>
+      String(k.tahap) !== "hrd" && !String(k.catatan || "").startsWith("Disetujui otomatis (")
+  );
+  return !sudahDiputus;
 });
 const tujuanWa = computed(() => {
   if (!bisaBagikanWa.value || !data.value) return "";
-  const p = auth.profil;
-  const st = String(data.value.status || data.value.pj_status || data.value.pl_status || "");
-  if (st === "menunggu_manager") {
-    return labelTujuanWa("Manager", p?.manager_nama, p?.manager_jenkel);
-  }
-  const peran =
-    p?.atasan_nik && p?.manager_nik && p.atasan_nik === p.manager_nik
-      ? "Atasan / Manager"
-      : "Atasan";
-  return labelTujuanWa(peran, p?.atasan_nama, p?.atasan_jenkel);
+  const app = data.value.approver_saat_ini;
+  if (!app) return "";
+  const peran = app.is_manager ? "Manager" : app.jabatan || "Atasan";
+  return labelTujuanWa(peran, app.nama, app.jenkel);
 });
 const teksJam = computed(() => {
   if (!data.value) return "";
@@ -378,53 +440,321 @@ const teksJam = computed(() => {
 const KETERANGAN: Record<number, string> = { 0: "Sakit", 1: "Ijin", 2: "Alpha", 3: "Lain Lain" };
 const keterangan = computed(() => {
   if (!data.value || data.value.jenis !== "ijin") return "";
-  return KETERANGAN[Number(data.value.pj_keterangan)] || "";
+  const raw = data.value.keterangan_hrd;
+  if (raw === null || raw === undefined || raw === "") return "";
+  return KETERANGAN[Number(raw)] || "";
+});
+const hrdUbahInfo = computed(() => {
+  const d = data.value;
+  if (!d) return null;
+  const pada = d.jenis === "ijin" ? d.pj_hrd_ubah_pada : d.pl_hrd_ubah_pada;
+  if (!pada) return null;
+  const by = String((d.jenis === "ijin" ? d.pj_hrd_ubah_by : d.pl_hrd_ubah_by) || "").trim();
+  const ringkasan = String((d.jenis === "ijin" ? d.pj_hrd_ubah_ringkasan : d.pl_hrd_ubah_ringkasan) || "")
+    .trim()
+    .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3/$2/$1");
+  return {
+    oleh: by && !/^hrd$/i.test(by) ? formatNama(by) : "HRD",
+    pada: waktu(pada),
+    ringkasan,
+  };
 });
 
 function bersihAlasan(v: unknown) {
   return String(v || "").replace(/^[12]\.\s*/, "");
 }
 
-const tahapanTampil = computed(() => {
+type VisualTahap = "done" | "rejected" | "active" | "stopped" | "idle";
+type LineFill = "none" | "half" | "full";
+interface TimelineGrid {
+  oleh: string;
+  waktu: string;
+  alasan: string;
+  catatan: string;
+  karyawan: string[];
+}
+interface TimelineSubBlok {
+  kunci: string;
+  tipe: "ok" | "no" | "wait" | "neutral";
+  judul: string;
+  waktu: string;
+  grid: TimelineGrid | null;
+  keterangan: string;
+}
+interface TimelineItem {
+  kunci: string;
+  label: string;
+  visual: VisualTahap;
+  badgeText: string;
+  badgeClass: string;
+  grid: TimelineGrid | null;
+  subBlok: TimelineSubBlok[];
+  keterangan: string;
+  lineFill: LineFill;
+}
+
+const tahapanTampil = computed<TimelineItem[]>(() => {
   const list: any[] = data.value?.tahapan || [];
+  const keputusan: any[] = data.value?.keputusan || [];
+  const kolektif = daftar.value.length > 1;
   const idxTolak = list.findIndex((x) => x.status === "ditolak");
-  const idxAktif = idxTolak >= 0 ? -1 : list.findIndex((x) => x.status === "menunggu" || x.status === "sebagian");
+  const hrdSudahProses =
+    list.some((x) => x.tahap === "hrd" && x.status !== "menunggu") ||
+    keputusan.some((k) => k.tahap === "hrd");
+  const idxAktif =
+    idxTolak >= 0
+      ? -1
+      : list.findIndex(
+          (x) =>
+            !(x.tahap !== "hrd" && hrdSudahProses) &&
+            (x.status === "menunggu" || x.status === "sebagian")
+        );
 
-  return list.map((t, i) => {
-    let visual: "done" | "rejected" | "active" | "stopped" | "idle" = "idle";
-    let badgeText = t.status_label;
-    let badgeClass = "badge-netral";
+  const items: TimelineItem[] = [];
+  const ditolakSebelumnya = new Set<string>();
 
-    if (t.status === "disetujui") {
-      visual = "done";
-      badgeClass = "badge-diterima";
-    } else if (t.status === "ditolak") {
-      visual = "rejected";
-      badgeClass = "badge-ditolak";
-    } else if (idxTolak >= 0 && i > idxTolak) {
-      visual = "stopped";
-      badgeText = "Dihentikan";
-      badgeClass = "badge-netral";
-    } else if (i === idxAktif) {
-      visual = "active";
-      badgeClass = "badge-menunggu";
-    } else {
-      visual = "idle";
-      badgeClass = "badge-netral";
-    }
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    const aksiTahap = keputusan.filter((k) => k.tahap === t.tahap);
 
-    const next = list[i + 1];
-    let lineFill: "none" | "half" | "full" = "none";
-    if (visual === "done" && next) {
-      if (next.status === "disetujui" || next.status === "ditolak") {
-        lineFill = "full";
-      } else {
-        lineFill = "half";
+    if (aksiTahap.length > 0) {
+      let sisaJumlah = 0;
+      if ((idxTolak < 0 || idxTolak > i) && (t.status === "sebagian" || t.status === "menunggu")) {
+        const sudahNik = new Set(aksiTahap.flatMap((k) => (k.niks || []).map(String)));
+        sisaJumlah = daftar.value.filter(
+          (d) => !ditolakSebelumnya.has(String(d.nik)) && !sudahNik.has(String(d.nik))
+        ).length;
       }
+
+      const urutAksi = [...aksiTahap].sort((a, b) => {
+        if (a.status !== b.status) return a.status === "setuju" ? -1 : 1;
+        return String(a.pada || "").localeCompare(String(b.pada || ""));
+      });
+
+      const subBlok: TimelineSubBlok[] = urutAksi.map((k, kIdx) => {
+        const jml = k.niks?.length || k.jumlah_nik || 0;
+        const setuju = k.status === "setuju";
+        const akhiran = setuju ? (t.tahap === "hrd" ? "" : " · Lanjut") : " · Berhenti";
+        return {
+          kunci: `${t.tahap}-${kIdx}`,
+          tipe: setuju ? "ok" : "no",
+          judul: `${setuju ? "✓" : "✕"} ${k.status_label}${jml > 0 && (jml > 1 || kolektif) ? ` · ${jml} Orang` : ""}${akhiran}`,
+          waktu: k.pada ? waktu(k.pada) : "",
+          grid: {
+            oleh: formatOleh(k.oleh_nama, k.oleh_nik),
+            waktu: waktu(k.pada),
+            alasan: k.alasan ? bersihAlasan(k.alasan) : "",
+            catatan: k.catatan ? bersihAlasan(k.catatan) : "",
+            karyawan: k.niks?.length ? daftarNamaNik(k.niks) : [],
+          },
+          keterangan: "",
+        };
+      });
+
+      const sisaLangsungHrd = sisaJumlah > 0 && t.tahap !== "hrd" && hrdSudahProses;
+      if (sisaJumlah > 0) {
+        if (sisaLangsungHrd) {
+          subBlok.push({
+            kunci: `${t.tahap}-sisa`,
+            tipe: "neutral",
+            judul: "Langsung HRD",
+            waktu: "",
+            grid: null,
+            keterangan: "Sisa tahap ini diproses langsung oleh HRD.",
+          });
+        } else {
+          subBlok.push({
+            kunci: `${t.tahap}-sisa`,
+            tipe: "wait",
+            judul: `Menunggu · ${sisaJumlah} Orang`,
+            waktu: "",
+            grid: null,
+            keterangan: `${sisaJumlah} karyawan lainnya belum diproses.`,
+          });
+        }
+      }
+
+      if (subBlok.length === 1 && aksiTahap.length === 1) {
+        const k = aksiTahap[0];
+        const jml = k.niks?.length || k.jumlah_nik || 0;
+        const tampilJumlah = jml > 0 && (jml > 1 || kolektif);
+        items.push({
+          kunci: `${t.tahap}-0`,
+          label: k.tahap_label || t.label,
+          visual: k.status === "setuju" ? "done" : "rejected",
+          badgeText: `${k.status_label}${tampilJumlah ? ` · ${jml} Orang` : ""}`,
+          badgeClass: k.status === "setuju" ? "badge-diterima" : "badge-ditolak",
+          grid: subBlok[0].grid,
+          subBlok: [],
+          keterangan: "",
+          lineFill: "none",
+        });
+      } else {
+        const setujuNiks = new Set<string>();
+        const tolakNiks = new Set<string>();
+        for (const k of aksiTahap) {
+          const listNik = k.niks?.length ? k.niks : [];
+          if (k.status === "setuju") {
+            if (listNik.length) listNik.forEach((n: any) => setujuNiks.add(String(n)));
+            else setujuNiks.add(`#${setujuNiks.size + 1}`);
+          } else {
+            if (listNik.length) listNik.forEach((n: any) => tolakNiks.add(String(n)));
+            else tolakNiks.add(`#${tolakNiks.size + 1}`);
+          }
+        }
+        const nSetuju = setujuNiks.size;
+        const nTolak = tolakNiks.size;
+        const masihMenunggu = sisaJumlah > 0 && !sisaLangsungHrd;
+        let badgeText = "";
+        let badgeClass = "badge-campur";
+        if (nSetuju > 0 && nTolak > 0) {
+          badgeText = `${nSetuju} Setuju · ${nTolak} Tolak`;
+          badgeClass = "badge-campur";
+        } else if (masihMenunggu) {
+          badgeText =
+            nSetuju > 0
+              ? `${nSetuju} Setuju · ${sisaJumlah} Menunggu`
+              : `${nTolak} Tolak · ${sisaJumlah} Menunggu`;
+          badgeClass = "badge-menunggu";
+        } else if (nSetuju > 0) {
+          badgeText = `Setuju · ${nSetuju} Orang`;
+          badgeClass = "badge-diterima";
+        } else {
+          badgeText = `Tolak · ${nTolak} Orang`;
+          badgeClass = "badge-ditolak";
+        }
+        const visual: VisualTahap = masihMenunggu ? "active" : nSetuju > 0 ? "done" : "rejected";
+        items.push({
+          kunci: `${t.tahap}-gabung`,
+          label: aksiTahap[0]?.tahap_label || t.label,
+          visual,
+          badgeText,
+          badgeClass,
+          grid: null,
+          subBlok,
+          keterangan: "",
+          lineFill: "none",
+        });
+      }
+
+      for (const k of aksiTahap) {
+        if (k.status === "tolak") {
+          for (const n of k.niks || []) ditolakSebelumnya.add(String(n));
+        }
+      }
+      continue;
     }
 
-    return { ...t, visual, badgeText, badgeClass, lineFill };
-  });
+    if (t.status === "disetujui" || t.status === "ditolak") {
+      const adaMeta = Boolean(t.oleh_nama || t.oleh_nik || t.pada);
+      items.push({
+        kunci: t.tahap,
+        label: t.label,
+        visual: t.status === "disetujui" ? "done" : "rejected",
+        badgeText: t.status_label,
+        badgeClass: t.status === "disetujui" ? "badge-diterima" : "badge-ditolak",
+        grid: adaMeta
+          ? {
+              oleh: t.oleh_nama || t.oleh_nik ? formatOleh(t.oleh_nama, t.oleh_nik) : "",
+              waktu: t.pada ? waktu(t.pada) : "",
+              alasan: "",
+              catatan: t.catatan ? bersihAlasan(t.catatan) : "",
+              karyawan: [],
+            }
+          : null,
+        subBlok: [],
+        keterangan: !adaMeta && t.catatan ? bersihAlasan(t.catatan) : "",
+        lineFill: "none",
+      });
+    } else if (t.status === "dilewati") {
+      items.push({
+        kunci: t.tahap,
+        label: t.label,
+        visual: "stopped",
+        badgeText: t.status_label || "Dilewati",
+        badgeClass: "badge-netral",
+        grid: null,
+        subBlok: [],
+        keterangan: t.catatan || "Dilewati karena diajukan oleh atasan di atasnya.",
+        lineFill: "none",
+      });
+    } else if (t.tahap !== "hrd" && hrdSudahProses) {
+      items.push({
+        kunci: t.tahap,
+        label: t.label,
+        visual: "stopped",
+        badgeText: "Langsung HRD",
+        badgeClass: "badge-netral",
+        grid: null,
+        subBlok: [],
+        keterangan: "Diproses langsung oleh HRD tanpa melalui tahap ini.",
+        lineFill: "none",
+      });
+    } else if (t.status === "terputus") {
+      items.push({
+        kunci: t.tahap,
+        label: t.label,
+        visual: "stopped",
+        badgeText: "Belum Diatur",
+        badgeClass: "badge-netral",
+        grid: null,
+        subBlok: [],
+        keterangan:
+          t.catatan || "Atasan langsung belum diatur atau tidak aktif. Mohon hubungi HRD.",
+        lineFill: "none",
+      });
+    } else if (idxTolak >= 0 && i > idxTolak) {
+      items.push({
+        kunci: t.tahap,
+        label: t.label,
+        visual: "stopped",
+        badgeText: "Dihentikan",
+        badgeClass: "badge-netral",
+        grid: null,
+        subBlok: [],
+        keterangan: "Tidak diproses karena ditolak di tahap sebelumnya.",
+        lineFill: "none",
+      });
+    } else if (i === idxAktif) {
+      items.push({
+        kunci: t.tahap,
+        label: t.label,
+        visual: "active",
+        badgeText: t.status_label || "Menunggu",
+        badgeClass: "badge-menunggu",
+        grid: null,
+        subBlok: [],
+        keterangan: t.target_nama
+          ? `Menunggu persetujuan ${formatNama(t.target_nama)}.`
+          : "Belum diproses.",
+        lineFill: "none",
+      });
+    } else {
+      items.push({
+        kunci: t.tahap,
+        label: t.label,
+        visual: "idle",
+        badgeText: t.status_label || "Menunggu",
+        badgeClass: "badge-netral",
+        grid: null,
+        subBlok: [],
+        keterangan: t.target_nama
+          ? `Menunggu giliran ${formatNama(t.target_nama)}.`
+          : "Belum diproses.",
+        lineFill: "none",
+      });
+    }
+  }
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const cur = items[idx];
+    const next = items[idx + 1];
+    if (cur.visual === "done" && next && next.visual !== "stopped") {
+      cur.lineFill = next.visual === "done" || next.visual === "rejected" ? "full" : "half";
+    }
+  }
+
+  return items;
 });
 
 const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
@@ -471,6 +801,40 @@ function ukuran(v: any) {
   return `${n} B`;
 }
 
+const konfirmasiBatal = ref(false);
+const konfirmasiBatalEl = ref<HTMLElement | null>(null);
+const membatalkan = ref(false);
+
+async function toggleKonfirmasiBatal() {
+  konfirmasiBatal.value = !konfirmasiBatal.value;
+  if (konfirmasiBatal.value) {
+    await nextTick();
+    konfirmasiBatalEl.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+const sayaPengaju = computed(() => {
+  if (!data.value) return false;
+  const pengajuNik = String(
+    data.value[data.value.jenis === "ijin" ? "pj_pengaju_nik" : "pl_pengaju_nik"] || ""
+  );
+  return Boolean(auth.profil?.nik && pengajuNik === String(auth.profil.nik));
+});
+
+async function batalkanPengajuan() {
+  if (membatalkan.value) return;
+  membatalkan.value = true;
+  galat.value = "";
+  try {
+    await api.delete(`/pengajuan/${jenis.value}/${encodeURIComponent(tiket.value)}`);
+    konfirmasiBatal.value = false;
+    await muat();
+  } catch (e: any) {
+    galat.value = e?.response?.data?.message || "Gagal membatalkan pengajuan.";
+  } finally {
+    membatalkan.value = false;
+  }
+}
+
 function edit() {
   router.push({
     name: jenis.value === "lembur" ? "pengajuan-lembur" : "pengajuan-izin",
@@ -478,21 +842,37 @@ function edit() {
   });
 }
 
+function kosongkanLampiran() {
+  for (const url of Object.values(lampiranUrls.value)) {
+    if (url) URL.revokeObjectURL(url);
+  }
+  lampiranUrls.value = {};
+  lampiranGalat.value = {};
+  pratinjauAktif.value = null;
+}
+
 async function muatLampiran() {
-  galatLampiran.value = "";
-  if (lampiranUrl.value) {
-    URL.revokeObjectURL(lampiranUrl.value);
-    lampiranUrl.value = "";
-  }
-  if (!data.value?.lampiran?.id) return;
-  try {
-    const res = await api.get(`/pengajuan/ijin/lampiran/${data.value.lampiran.id}`, {
-      responseType: "blob",
-    });
-    lampiranUrl.value = URL.createObjectURL(res.data);
-  } catch (err) {
-    galatLampiran.value = pesanError(err);
-  }
+  kosongkanLampiran();
+  const list = daftarLampiran.value;
+  if (list.length === 0) return;
+  await Promise.all(
+    list.map(async (l: any) => {
+      try {
+        const res = await api.get(`/pengajuan/ijin/lampiran/${l.id}`, {
+          responseType: "blob",
+        });
+        lampiranUrls.value = {
+          ...lampiranUrls.value,
+          [l.id]: URL.createObjectURL(res.data),
+        };
+      } catch (err) {
+        lampiranGalat.value = {
+          ...lampiranGalat.value,
+          [l.id]: pesanError(err),
+        };
+      }
+    })
+  );
 }
 
 async function muat() {
@@ -516,14 +896,9 @@ function bagikanWa() {
   if (!data.value) return;
   const d = data.value;
   const status = String(d.status || d.pj_status || d.pl_status || "");
-  const penerimaNama =
-    status === "menunggu_manager"
-      ? auth.profil?.manager_nama
-      : auth.profil?.atasan_nama;
-  const penerimaJenkel =
-    status === "menunggu_manager"
-      ? auth.profil?.manager_jenkel
-      : auth.profil?.atasan_jenkel;
+  const app = d.approver_saat_ini;
+  const penerimaNama = app?.nama || (status === "menunggu_manager" ? auth.profil?.manager_nama : auth.profil?.atasan_nama);
+  const penerimaJenkel = app?.jenkel ?? (status === "menunggu_manager" ? auth.profil?.manager_jenkel : auth.profil?.atasan_jenkel);
 
   const url = buatUrlWhatsapp({
     jenis: d.jenis === "lembur" ? "Lembur" : "Izin",
@@ -540,13 +915,57 @@ function bagikanWa() {
     rincian: d.jenis === "lembur" ? String(d.jenis_nama || "") : undefined,
     alasan: String(d.alasan || d.pj_alasan || "").trim(),
     jumlahKaryawan: daftar.value.length,
-    adaLampiran: !!d.lampiran,
+    adaLampiran: daftarLampiran.value.length > 0,
   });
   window.open(url, "_blank", "noopener");
 }
 
 onMounted(muat);
-onUnmounted(() => {
-  if (lampiranUrl.value) URL.revokeObjectURL(lampiranUrl.value);
-});
+onUnmounted(kosongkanLampiran);
 </script>
+
+<style scoped>
+.aksi-edit-batal {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.aksi-edit-batal > .btn {
+  flex: 1;
+}
+.btn-batal-outline {
+  background: transparent;
+  color: var(--danger-text, #b91c1c);
+  border: 1px solid var(--danger-border, #fca5a5);
+}
+.btn-batal-outline:hover:not(:disabled) {
+  background: var(--danger-bg, rgba(220, 38, 38, 0.08));
+}
+.konfirmasi-batal-box {
+  width: 100%;
+  margin: 0;
+  border-color: var(--danger-border, #fca5a5);
+  background: var(--danger-bg, rgba(220, 38, 38, 0.04));
+}
+.konfirmasi-batal-judul {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--danger-text, #b91c1c);
+  margin-bottom: 4px;
+}
+.konfirmasi-batal-ket {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin: 0 0 10px;
+}
+.konfirmasi-batal-aksi {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.konfirmasi-batal-aksi .btn {
+  width: auto;
+  min-width: 96px;
+}
+</style>

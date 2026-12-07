@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken'
+import pool from '../config/database.js'
 
 /** Terima token dari header Authorization maupun query `?token=`. */
 const bacaToken = (req) => {
@@ -7,19 +8,49 @@ const bacaToken = (req) => {
     return req.query?.token || null
 }
 
-export const verifyToken = (req, res, next) => {
+/** Cek apakah NIK masih aktif dan akun mobilenya tidak dinonaktifkan. */
+export async function cekAkunAktif(nik, conn = pool) {
+    const [rows] = await conn.query(
+        'SELECT kar_status_aktif, pwd_mobile_aktif FROM tkaryawan WHERE kar_Nik = ? LIMIT 1',
+        [String(nik || '').trim()]
+    )
+    if (rows.length === 0) {
+        return { ok: false, message: 'Akun karyawan tidak ditemukan, silakan login ulang' }
+    }
+    if (Number(rows[0].kar_status_aktif) !== 1) {
+        return { ok: false, message: 'Status karyawan sudah tidak aktif, akses dicabut' }
+    }
+    if (Number(rows[0].pwd_mobile_aktif) === 0) {
+        return { ok: false, message: 'Akun mobile Anda dinonaktifkan, hubungi HRD' }
+    }
+    return { ok: true }
+}
+
+export const verifyToken = async (req, res, next) => {
     const token = bacaToken(req)
     if (!token) {
         return res.status(401).json({ success: false, message: 'Token tidak ditemukan' })
     }
+    let payload
     try {
-        req.user = jwt.verify(token, process.env.JWT_SECRET)
-        next()
+        payload = jwt.verify(token, process.env.JWT_SECRET)
     } catch (err) {
         if (err.name === 'TokenExpiredError') {
             return res.status(401).json({ success: false, message: 'Sesi berakhir, silakan login ulang' })
         }
         return res.status(401).json({ success: false, message: 'Token tidak valid' })
+    }
+
+    try {
+        // Karyawan yang dinonaktifkan di tengah sesi langsung ditolak 401 -> frontend auto-logout.
+        const status = await cekAkunAktif(payload?.nik)
+        if (!status.ok) {
+            return res.status(401).json({ success: false, message: status.message })
+        }
+        req.user = payload
+        next()
+    } catch (err) {
+        next(err)
     }
 }
 

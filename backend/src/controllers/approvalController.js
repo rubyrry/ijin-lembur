@@ -14,7 +14,7 @@ import {
  * Semua endpoint memvalidasi:
  *   - peran pada URL harus atasan|manager DAN ada di role token;
  *   - kepemilikan data divalidasi ulang oleh service dari database
- *     (atasan: kar_nik_atasan pengaju; manager: tpabrik.manager).
+ *     (berbasis rantai `kar_nik_atasan` dan kolom `approver_nik` aktif).
  */
 
 const PERAN_VALID = ['atasan', 'manager']
@@ -99,7 +99,15 @@ export const keputusan = async (req, res, next) => {
             niks: b.niks,
         })
         await conn.commit()
-        success(res, hasil, hasil.lengkap ? `Pengajuan ${hasil.tiket} diteruskan` : 'Keputusan tersimpan')
+        const pesan =
+            hasil.status === 'ditolak'
+                ? `Pengajuan ${hasil.tiket} ditolak`
+                : hasil.rantai_terputus
+                    ? `Keputusan tersimpan, namun atasan tingkat berikutnya belum diatur/tidak aktif (hubungi HRD)`
+                    : hasil.lengkap
+                        ? `Pengajuan ${hasil.tiket} diteruskan`
+                        : `Keputusan untuk ${hasil.diproses?.length || 0} karyawan tersimpan (${hasil.sisa} belum diproses)`
+        success(res, hasil, pesan)
     } catch (err) {
         try { await conn.rollback() } catch { /* abaikan */ }
         next(err)

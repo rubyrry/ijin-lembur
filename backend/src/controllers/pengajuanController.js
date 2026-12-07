@@ -2,6 +2,85 @@ import pool from '../config/database.js'
 import { success, error, paginated } from '../helpers/response.js'
 import { hariKerjaIjin, selisihHariTanpaLibur } from '../helpers/hariKerjaIjin.js'
 import { JENIS } from '../helpers/approvalConfig.js'
+import {
+    AUTO_ACC_PREFIX,
+    isCatatanAutoAcc,
+    telusuriRantaiAtasan,
+    telusuriRantaiTiket,
+    rencanakanKelompokPengajuan,
+    formatJabatan,
+} from '../helpers/rantaiAtasan.js'
+
+const MAX_LAMPIRAN = 5
+
+function ekstrakLampiranIds(b) {
+    if (Array.isArray(b?.lampiran_ids)) {
+        const ids = [...new Set(b.lampiran_ids.map((x) => parseInt(x, 10)).filter((n) => n > 0))]
+        return { provided: true, ids }
+    }
+    if (b?.lampiran_id !== undefined) {
+        const id = parseInt(b.lampiran_id, 10) || 0
+        return { provided: true, ids: id > 0 ? [id] : [] }
+    }
+    return { provided: false, ids: [] }
+}
+
+async function denganKunciTiket(conn, nama, fn) {
+    let terkunci = false
+    try {
+        const [r] = await conn.query('SELECT GET_LOCK(?, 10) AS ok', [nama])
+        terkunci = Number(r[0]?.ok) === 1
+    } catch {
+        // Fallback untuk lingkungan uji tanpa GET_LOCK.
+    }
+    try {
+        return await fn()
+    } finally {
+        if (terkunci) {
+            try { await conn.query('SELECT RELEASE_LOCK(?)', [nama]) } catch { /* abaikan */ }
+        }
+    }
+}
+
+async function validasiLampiranBaru(conn, lampiranIds, pengaju, tiketSaatIni = null) {
+    if (lampiranIds.length > MAX_LAMPIRAN) {
+        return { ok: false, pesan: `Maksimal ${MAX_LAMPIRAN} lampiran foto per pengajuan` }
+    }
+    for (const lid of lampiranIds) {
+        const [rows] = await conn.query(
+            'SELECT lamp_id, lamp_upload_nik FROM tpengajuan_ijin_lampiran WHERE lamp_id = ?',
+            [lid]
+        )
+        if (rows.length === 0) {
+            return { ok: false, pesan: 'Lampiran tidak ditemukan' }
+        }
+        const [links] = await conn.query(
+            'SELECT pj_tiket FROM tpengajuan_ijin_lampiran_link WHERE lamp_id = ?',
+            [lid]
+        )
+        const terikatTiketIni = tiketSaatIni && links.some((x) => String(x.pj_tiket) === String(tiketSaatIni))
+        if (!terikatTiketIni) {
+            if (links.length > 0 || String(rows[0].lamp_upload_nik) !== String(pengaju)) {
+                return {
+                    ok: false,
+                    pesan: 'Lampiran tidak ditemukan atau sudah dipakai pengajuan lain',
+                }
+            }
+        }
+    }
+    return { ok: true }
+}
+
+function ringkasPenerima(p) {
+    if (!p) return null
+    return {
+        nik: p.nik,
+        nama: p.nama,
+        jabatan: p.jab_nama,
+        jenkel: p.jenkel,
+        is_manager: p.is_manager,
+    }
+}
 
 /**
  * Pengajuan izin & lembur (mandiri maupun kolektif) — HANYA mencatat proses
@@ -70,60 +149,56 @@ async function sudahAdaIjin(nik, tanggal, conn = pool) {
 }
 
 /**
- * Tentukan tahap approval awal saat pengajuan dibuat:
- * - Mandiri + Manager (jabatan MANAGER / tpabrik.manager) -> langsung menunggu_hrd
- * - Mandiri + tanpa atasan (kar_nik_atasan kosong) -> langsung menunggu_manager
- * - Kolektif -> mengikuti posisi karyawan yang diajukan
+ * Tentukan tahap approval awal berdasarkan rantai `kar_nik_atasan` milik pengaju:
+ * - Pengaju berjabatan MANAGER/DIREKTUR -> langsung menunggu_hrd
+ * - Atasan langsung aktif & berjabatan MANAGER/DIREKTUR -> menunggu_manager (approver_nik = atasan tsb)
+ * - Atasan langsung aktif & non-Manager -> menunggu_atasan (approver_nik = atasan tsb, level 1)
+ * - Atasan langsung kosong/non-aktif -> menunggu_atasan (approver_nik = NULL; berhenti menunggu HRD)
  */
-export async function tentukanTahapAwal(conn, { tipe, pengaju, niks }) {
-    const targetNiks = tipe === 'mandiri' ? [String(pengaju)] : [...new Set(niks.map(String))]
-    const ph = targetNiks.map(() => '?').join(', ')
-    const [rows] = await conn.query(
-        `SELECT k.kar_Nik AS nik, k.kar_nik_atasan AS atasan_nik, j.jab_nama AS jabatan,
-                EXISTS(SELECT 1 FROM tpabrik p WHERE p.manager = k.kar_Nik) AS is_pabrik_mgr
-         FROM tkaryawan k
-         LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
-         WHERE k.kar_Nik IN (${ph})`,
-        targetNiks
-    )
-
-    const isMgr = (r) =>
-        Number(r.is_pabrik_mgr) === 1 || String(r.jabatan || '').toUpperCase().includes('MANAGER')
-    const punyaAtasan = (r) => String(r.atasan_nik || '').trim() !== ''
-
-    if (rows.length > 0 && rows.every(isMgr)) {
-        const ket = tipe === 'mandiri'
-            ? 'Otomatis dilewati (pengaju Manager)'
-            : 'Otomatis dilewati (seluruh karyawan Manager)'
-        return {
-            status: 'menunggu_hrd',
-            statusAtasan: 1,
-            catatanAtasan: ket,
-            statusManager: 1,
-            catatanManager: ket,
-            labelPesan: 'menunggu persetujuan HRD',
-        }
-    }
-
-    if (rows.length > 0 && rows.every((r) => !punyaAtasan(r))) {
-        const ket = 'Otomatis dilewati (tanpa atasan langsung)'
-        return {
-            status: 'menunggu_manager',
-            statusAtasan: 1,
-            catatanAtasan: ket,
-            statusManager: 0,
-            catatanManager: null,
-            labelPesan: 'menunggu persetujuan manager',
-        }
-    }
-
-    return {
+export async function tentukanTahapAwal(conn, { pengaju, niks }) {
+    const daftar = Array.isArray(niks) && niks.length > 0 ? niks : [pengaju]
+    const kelompok = await rencanakanKelompokPengajuan(conn, pengaju, daftar)
+    return kelompok[0] || {
         status: 'menunggu_atasan',
-        statusAtasan: 0,
-        catatanAtasan: null,
-        statusManager: 0,
-        catatanManager: null,
-        labelPesan: 'menunggu persetujuan atasan',
+        approverNik: null,
+        approverLevel: 1,
+        labelPesan: 'menunggu pengaturan atasan langsung oleh HRD',
+        penerima: null,
+        terputus: true,
+        terputusAlasan: 'Data karyawan tidak ditemukan. Hubungi HRD.',
+        niks: daftar,
+        autoAccList: [],
+    }
+}
+
+/**
+ * POST /pengajuan/cek-jalur — pratinjau kelompok jalur persetujuan & auto-ACC
+ * sebelum pengguna mengirim pengajuan kolektif.
+ */
+export const cekJalurPengajuan = async (req, res, next) => {
+    try {
+        const rawNiks = Array.isArray(req.body?.niks) ? req.body.niks : []
+        const niks = [...new Set(rawNiks.map((n) => String(n || '').trim()).filter(Boolean))]
+        if (niks.length === 0) return error(res, 'Minimal satu NIK wajib dipilih', 400)
+
+        const kelompok = await rencanakanKelompokPengajuan(pool, req.user.nik, niks)
+        success(res, {
+            jumlah_tiket: kelompok.length,
+            terpecah: kelompok.length > 1,
+            kelompok: kelompok.map((g) => ({
+                status: g.status,
+                status_label: STATUS_LABEL[g.status] || g.status,
+                approver_nik: g.approverNik,
+                penerima: ringkasPenerima(g.penerima),
+                rantai_terputus: g.terputus,
+                peringatan_atasan: g.terputusAlasan,
+                jumlah_karyawan: g.niks.length,
+                niks: g.niks,
+                auto_acc_count: g.autoAccList.length,
+            })),
+        })
+    } catch (err) {
+        next(err)
     }
 }
 
@@ -206,12 +281,54 @@ async function validasiAbsensiLembur(conn, baris) {
 }
 
 
+/**
+ * Validasi peserta pengajuan kolektif: wajib karyawan aktif, sepabrik, dan sedepartemen dengan pengaju.
+ */
+async function validasiKaryawanKolektif(conn, pengajuNik, niks) {
+    const [pRows] = await conn.query(
+        'SELECT kar_pab_kode AS pabrik, kar_dep_kode AS departemen FROM tkaryawan WHERE kar_Nik = ? LIMIT 1',
+        [pengajuNik]
+    )
+    const pabPengaju = String(pRows[0]?.pabrik || '').trim()
+    const depPengaju = String(pRows[0]?.departemen || '').trim()
+    if (!pabPengaju || !depPengaju) {
+        return {
+            ok: false,
+            status: 400,
+            pesan: 'Data pabrik atau departemen akun Anda belum lengkap untuk pengajuan kolektif',
+        }
+    }
+
+    const unik = [...new Set(niks.map((n) => String(n || '').trim()).filter(Boolean))]
+    for (const nik of unik) {
+        const [k] = await conn.query(
+            `SELECT kar_Nik, kar_pab_kode AS pabrik, kar_dep_kode AS departemen
+             FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1 LIMIT 1`,
+            [nik]
+        )
+        if (k.length === 0) {
+            return { ok: false, status: 400, pesan: `NIK ${nik} tidak ada atau tidak aktif` }
+        }
+        if (
+            String(k[0].pabrik || '').trim() !== pabPengaju ||
+            String(k[0].departemen || '').trim() !== depPengaju
+        ) {
+            return {
+                ok: false,
+                status: 403,
+                pesan: `Pengajuan kolektif hanya boleh memilih karyawan sepabrik dan sedepartemen dengan Anda (${nik})`,
+            }
+        }
+    }
+    return { ok: true, pabrik: pabPengaju, departemen: depPengaju }
+}
+
 /* ─────────────────────────── IZIN ─────────────────────────── */
 
 /**
  * POST /pengajuan/ijin
  * Body: { tipe: 'mandiri'|'kolektif', jenis_id, tanggal, tanggal2?, jam?, jam2?,
- *         keterangan, alasan, niks: [...], konfirmasi_duplikat?, lampiran_id? }
+ *         alasan, niks: [...], konfirmasi_duplikat?, lampiran_id? }
  * lampiran_id = id baris di tpengajuan_ijin_lampiran (unggahan terpisah BLOB).
  */
 export const buatPengajuanIjin = async (req, res, next) => {
@@ -222,20 +339,18 @@ export const buatPengajuanIjin = async (req, res, next) => {
         const jenisId = parseInt(b.jenis_id, 10)
         const tanggal = String(b.tanggal || '').slice(0, 10)
         let tanggal2 = String(b.tanggal2 || b.tanggal || '').slice(0, 10)
-        const keterangan = parseInt(b.keterangan ?? 3, 10)
         const alasan = String(b.alasan || '').slice(0, 100)
-        const lampiranId = parseInt(b.lampiran_id, 10) || null // BLOB (baru)
-        const lampiranLama = b.lampiran ? String(b.lampiran) : null // path lama (data uji)
+        const lampReq = ekstrakLampiranIds(b)
+        const lampiranIds = lampReq.ids
         const pengaju = req.user.nik
         const rawNiks = Array.isArray(b.niks) ? b.niks : []
 
-        // Validasi dasar — identik dengan saveIjin HRIS.
+        // Validasi dasar — keterangan ditentukan HRD saat ACC final di HRIS.
         if (!jenisId) return error(res, 'Jenis izin wajib dipilih', 400)
         if (!tanggal) return error(res, 'Tanggal wajib diisi', 400)
         if (tanggal > tanggal2) {
             return error(res, 'Tanggal pertama tidak boleh lebih besar dari tanggal kedua', 400)
         }
-        if (![0, 1, 2, 3].includes(keterangan)) return error(res, 'Keterangan tidak valid', 400)
 
         const [jrows] = await conn.query('SELECT ji_id FROM tjenisijin WHERE ji_id = ?', [jenisId])
         if (jrows.length === 0) return error(res, 'Jenis izin tidak dikenal', 400)
@@ -253,38 +368,28 @@ export const buatPengajuanIjin = async (req, res, next) => {
             }
         }
 
-        // Lampiran wajib bila keterangan = Sakit (0) — boleh berupa unggahan
-        // BLOB baru (lampiran_id) atau path lama (lampiran, data uji).
-        if (keterangan === 0 && !lampiranId && !lampiranLama) {
-            return error(res, 'Keterangan Sakit wajib melampirkan foto surat dokter', 400)
+        // Lampiran bersifat opsional (bisa >1 foto); validasi kepemilikan & belum dipakai tiket lain.
+        if (lampiranIds.length > 0) {
+            const cekLamp = await validasiLampiranBaru(conn, lampiranIds, pengaju)
+            if (!cekLamp.ok) return error(res, cekLamp.pesan, 400)
         }
 
-        // Lampiran BLOB harus milik pengirim dan belum terkait pengajuan lain.
-        if (lampiranId) {
-            const [l] = await conn.query(
-                `SELECT lamp_id FROM tpengajuan_ijin_lampiran
-                 WHERE lamp_id = ? AND pj_tiket IS NULL AND lamp_upload_nik = ?`,
-                [lampiranId, pengaju]
-            )
-            if (l.length === 0) {
-                return error(res, 'Lampiran tidak ditemukan atau sudah dipakai pengajuan lain', 400)
-            }
-        }
-
-        // Daftar NIK: mandiri = NIK login sendiri (boleh override utk atasan? tidak —
-        // sesuai diagram, mandiri = diri sendiri), kolektif = daftar pilih.
+        // Daftar NIK: mandiri = NIK login sendiri; kolektif = karyawan sepabrik & sejabatan.
         let niks = rawNiks.map((n) => String(n || '').trim()).filter(Boolean)
         if (tipe === 'mandiri') niks = [pengaju]
         if (niks.length === 0) return error(res, 'Minimal satu NIK harus diisi', 400)
         if (new Set(niks).size !== niks.length) {
             return error(res, 'Ada NIK yang dimasukkan dua kali dalam daftar', 400)
         }
-        for (const nik of niks) {
+        if (tipe === 'kolektif') {
+            const cekKol = await validasiKaryawanKolektif(conn, pengaju, niks)
+            if (!cekKol.ok) return error(res, cekKol.pesan, cekKol.status)
+        } else {
             const [k] = await conn.query(
                 'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
-                [nik]
+                [pengaju]
             )
-            if (k.length === 0) return error(res, `NIK ${nik} tidak ada atau tidak aktif`, 400)
+            if (k.length === 0) return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
         }
 
         // Duplikat: kolektif membatalkan seluruh batch; mandiri minta konfirmasi.
@@ -315,45 +420,79 @@ export const buatPengajuanIjin = async (req, res, next) => {
             return error(res, 'Format jam akhir tidak valid (HH:MM:SS)', 400)
         }
 
-        const tiket = await nomorTiket(tanggal, 'TIK.', conn)
-        const awal = await tentukanTahapAwal(conn, { tipe, pengaju, niks })
+        const kelompok = await rencanakanKelompokPengajuan(conn, pengaju, niks)
 
-        await conn.beginTransaction()
-        await conn.query(
-            `INSERT INTO tpengajuan_ijin
-                (pj_tiket, pj_tipe, pj_pengaju_nik, pj_ji_id, pj_ij_tanggal, pj_ij_tanggal2,
-                 pj_jam, pj_jam2, pj_keterangan, pj_alasan, pj_lampiran,
-                 pj_status, pj_status_atasan, pj_catatan_atasan, pj_status_manager, pj_catatan_manager)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                tiket, tipe, pengaju, jenisId, tanggal, tanggal2, jam, jam2, keterangan, alasan, lampiranLama,
-                awal.status, awal.statusAtasan, awal.catatanAtasan, awal.statusManager, awal.catatanManager,
-            ]
-        )
-        for (const nik of niks) {
-            await conn.query(
-                'INSERT INTO tpengajuan_ijin_dtl (pj_tiket, pj_nik) VALUES (?, ?)',
-                [tiket, nik]
-            )
-        }
-        // Klaim lampiran BLOB: tautkan ke tiket ini (sekali pakai).
-        if (lampiranId) {
-            const [up] = await conn.query(
-                `UPDATE tpengajuan_ijin_lampiran SET pj_tiket = ?
-                 WHERE lamp_id = ? AND pj_tiket IS NULL AND lamp_upload_nik = ?`,
-                [tiket, lampiranId, pengaju]
-            )
-            if (up.affectedRows !== 1) {
-                await conn.rollback()
-                return error(res, 'Lampiran tidak ditemukan atau sudah dipakai pengajuan lain', 400)
+        const tiketList = await denganKunciTiket(conn, 'tiket_pengajuan_ijin', async () => {
+            await conn.beginTransaction()
+            const hasil = []
+            for (const grp of kelompok) {
+                const tiket = await nomorTiket(tanggal, 'TIK.', conn)
+                await conn.query(
+                    `INSERT INTO tpengajuan_ijin
+                        (pj_tiket, pj_tipe, pj_pengaju_nik, pj_ji_id, pj_ij_tanggal, pj_ij_tanggal2,
+                         pj_jam, pj_jam2, pj_alasan, pj_status, pj_approver_nik, pj_approver_level)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        tiket, tipe, pengaju, jenisId, tanggal, tanggal2, jam, jam2, alasan,
+                        grp.status, grp.approverNik, grp.approverLevel,
+                    ]
+                )
+                for (const nik of grp.niks) {
+                    await conn.query(
+                        'INSERT INTO tpengajuan_ijin_dtl (pj_tiket, pj_nik) VALUES (?, ?)',
+                        [tiket, nik]
+                    )
+                }
+                for (const auto of grp.autoAccList) {
+                    await conn.query(
+                        `INSERT INTO tpengajuan_approval
+                            (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
+                         VALUES ('ijin', ?, ?, ?, 1, NULL, ?, ?)`,
+                        [tiket, auto.nik, auto.tahap, auto.catatan, pengaju]
+                    )
+                }
+                // Tautkan semua lampiran ke tiket ini lewat tabel link (0 duplikasi BLOB).
+                for (const lid of lampiranIds) {
+                    await conn.query(
+                        'INSERT INTO tpengajuan_ijin_lampiran_link (pj_tiket, lamp_id) VALUES (?, ?)',
+                        [tiket, lid]
+                    )
+                }
+                hasil.push({
+                    tiket,
+                    tipe,
+                    status: grp.status,
+                    status_label: STATUS_LABEL[grp.status] || grp.status,
+                    approver_nik: grp.approverNik,
+                    penerima: ringkasPenerima(grp.penerima),
+                    rantai_terputus: grp.terputus,
+                    peringatan_atasan: grp.terputusAlasan,
+                    jumlah_karyawan: grp.niks.length,
+                    niks: grp.niks,
+                    auto_acc_count: grp.autoAccList.length,
+                    label_pesan: grp.labelPesan,
+                })
             }
-        }
-        await conn.commit()
+            await conn.commit()
+            return hasil
+        })
+
+        const utama = tiketList[0]
+        const pesanSukses =
+            tiketList.length > 1
+                ? `${tiketList.length} pengajuan izin berhasil dibuat sesuai jalur atasan masing-masing (${tiketList.map((x) => x.tiket).join(', ')})`
+                : `Pengajuan izin ${utama.tiket} tercatat (${utama.label_pesan})`
 
         success(
             res,
-            { tiket, tipe, status: awal.status, jumlah_karyawan: niks.length, niks },
-            `Pengajuan izin ${tiket} tercatat (${awal.labelPesan})`,
+            {
+                ...utama,
+                jumlah_tiket: tiketList.length,
+                terpecah: tiketList.length > 1,
+                tiket_list: tiketList,
+                lampiran_ids: lampiranIds,
+            },
+            pesanSukses,
             201
         )
     } catch (err) {
@@ -387,15 +526,10 @@ export const buatPengajuanLembur = async (req, res, next) => {
         const jamError = validasiJamLembur(rawDetail)
         if (jamError) return error(res, jamError, 400)
 
-        // Mode kolektif (ufrmLembur): wajib tanggal + pabrik, seperti HRIS.
+        // Mode kolektif (ufrmLembur): wajib tanggal; pabrik terkunci mengikuti pabrik pengaju.
+        let pabrikKolektif = String(b.pabrik || '').trim()
         if (tipe === 'kolektif') {
             if (!String(b.tanggal || '').trim()) return error(res, 'Tanggal wajib diisi', 400)
-            if (!String(b.pabrik || '').trim()) return error(res, 'Pabrik wajib dipilih', 400)
-            const [prows] = await conn.query(
-                'SELECT pab_kode FROM tpabrik WHERE pab_kode = ? LIMIT 1',
-                [String(b.pabrik).trim()]
-            )
-            if (prows.length === 0) return error(res, `Pabrik ${String(b.pabrik).trim()} tidak dikenal`, 400)
         }
 
         const detail = []
@@ -429,12 +563,27 @@ export const buatPengajuanLembur = async (req, res, next) => {
         }
         if (detail.length === 0) return error(res, 'Minimal satu baris lembur harus diisi', 400)
 
-        for (const d of detail) {
+        if (tipe === 'kolektif') {
+            const cekKol = await validasiKaryawanKolektif(
+                conn,
+                pengaju,
+                detail.map((d) => d.nik)
+            )
+            if (!cekKol.ok) return error(res, cekKol.pesan, cekKol.status)
+            if (pabrikKolektif && pabrikKolektif !== cekKol.pabrik) {
+                return error(
+                    res,
+                    'Pengajuan kolektif hanya boleh menggunakan pabrik yang sama dengan akun Anda',
+                    403
+                )
+            }
+            pabrikKolektif = cekKol.pabrik
+        } else {
             const [k] = await conn.query(
                 'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
-                [d.nik]
+                [pengaju]
             )
-            if (k.length === 0) return error(res, `NIK ${d.nik} tidak ada atau tidak aktif`, 400)
+            if (k.length === 0) return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
         }
 
         // Validasi absensi: jam akhir SPL maksimal 30 menit setelah scan keluar
@@ -448,49 +597,89 @@ export const buatPengajuanLembur = async (req, res, next) => {
         // Tanggal jadul TIDAK memblokir lembur — persetujuan lewat alur
         // Atasan -> Manager -> HRD (keputusan: tanpa otorisasi).
 
-        // Nomor tiket mengikuti tanggal pengajuan (tanggal baris pertama).
-        const tiket = await nomorTiket(detail[0].tanggal, 'TIK.LMM.', conn)
-        const awal = await tentukanTahapAwal(conn, {
-            tipe,
+        // Kelompokkan peserta per jalur persetujuan & auto-ACC.
+        const kelompok = await rencanakanKelompokPengajuan(
+            conn,
             pengaju,
-            niks: detail.map((d) => d.nik),
+            detail.map((d) => d.nik)
+        )
+
+        const tiketList = await denganKunciTiket(conn, 'tiket_pengajuan_lembur', async () => {
+            await conn.beginTransaction()
+            const hasil = []
+            for (const grp of kelompok) {
+                const nikSet = new Set(grp.niks)
+                const subDetail = detail.filter((d) => nikSet.has(d.nik))
+                const tiket = await nomorTiket(subDetail[0].tanggal, 'TIK.LMM.', conn)
+                await conn.query(
+                    `INSERT INTO tpengajuan_lembur
+                        (pl_tiket, pl_tipe, pl_pengaju_nik, pl_tanggal, pl_pab_kode, pl_bagian, pl_jenis_kerja,
+                         pl_status, pl_approver_nik, pl_approver_level)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        tiket,
+                        tipe,
+                        pengaju,
+                        tipe === 'kolektif' ? subDetail[0].tanggal : null,
+                        (tipe === 'kolektif' ? pabrikKolektif : String(b.pabrik || '').trim()) || null,
+                        String(b.bagian || '').trim() || null,
+                        String(b.jenis_kerja || '').slice(0, 100) || null,
+                        grp.status,
+                        grp.approverNik,
+                        grp.approverLevel,
+                    ]
+                )
+                for (const d of subDetail) {
+                    await conn.query(
+                        `INSERT INTO tpengajuan_lembur_dtl
+                            (pl_tiket, pl_nik, pl_tanggal, pl_jammulai, pl_jamakhir, pl_keterangan, pl_panggilan)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                        [tiket, d.nik, d.tanggal, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
+                    )
+                }
+                for (const auto of grp.autoAccList) {
+                    await conn.query(
+                        `INSERT INTO tpengajuan_approval
+                            (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
+                         VALUES ('lembur', ?, ?, ?, 1, NULL, ?, ?)`,
+                        [tiket, auto.nik, auto.tahap, auto.catatan, pengaju]
+                    )
+                }
+                hasil.push({
+                    tiket,
+                    tipe,
+                    status: grp.status,
+                    status_label: STATUS_LABEL[grp.status] || grp.status,
+                    approver_nik: grp.approverNik,
+                    penerima: ringkasPenerima(grp.penerima),
+                    rantai_terputus: grp.terputus,
+                    peringatan_atasan: grp.terputusAlasan,
+                    jumlah_karyawan: grp.niks.length,
+                    jumlah_baris: subDetail.length,
+                    niks: grp.niks,
+                    auto_acc_count: grp.autoAccList.length,
+                    label_pesan: grp.labelPesan,
+                })
+            }
+            await conn.commit()
+            return hasil
         })
 
-        await conn.beginTransaction()
-        await conn.query(
-            `INSERT INTO tpengajuan_lembur
-                (pl_tiket, pl_tipe, pl_pengaju_nik, pl_tanggal, pl_pab_kode, pl_bagian, pl_jenis_kerja,
-                 pl_status, pl_status_atasan, pl_catatan_atasan, pl_status_manager, pl_catatan_manager)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                tiket,
-                tipe,
-                pengaju,
-                tipe === 'kolektif' ? detail[0].tanggal : null,
-                String(b.pabrik || '').trim() || null,
-                String(b.bagian || '').trim() || null,
-                String(b.jenis_kerja || '').slice(0, 100) || null,
-                awal.status,
-                awal.statusAtasan,
-                awal.catatanAtasan,
-                awal.statusManager,
-                awal.catatanManager,
-            ]
-        )
-        for (const d of detail) {
-            await conn.query(
-                `INSERT INTO tpengajuan_lembur_dtl
-                    (pl_tiket, pl_nik, pl_tanggal, pl_jammulai, pl_jamakhir, pl_keterangan, pl_panggilan)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                [tiket, d.nik, d.tanggal, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
-            )
-        }
-        await conn.commit()
+        const utama = tiketList[0]
+        const pesanSukses =
+            tiketList.length > 1
+                ? `${tiketList.length} pengajuan lembur berhasil dibuat sesuai jalur atasan masing-masing (${tiketList.map((x) => x.tiket).join(', ')})`
+                : `Pengajuan lembur ${utama.tiket} tercatat (${utama.label_pesan})`
 
         success(
             res,
-            { tiket, tipe, status: awal.status, jumlah_baris: detail.length },
-            `Pengajuan lembur ${tiket} tercatat (${awal.labelPesan})`,
+            {
+                ...utama,
+                jumlah_tiket: tiketList.length,
+                terpecah: tiketList.length > 1,
+                tiket_list: tiketList,
+            },
+            pesanSukses,
             201
         )
     } catch (err) {
@@ -565,32 +754,30 @@ const STATUS_LABEL = {
     menunggu_hrd: 'Menunggu HRD',
     diterima: 'Diterima',
     ditolak: 'Ditolak',
+    dibatalkan: 'Dibatalkan',
+    sebagian: 'Sebagian Diproses',
 }
 
 /**
- * Hak lihat detail pengajuan: pengaju, NIK terdaftar, atasan pengaju, atau
- * manager pabrik pengaju. Dipakai juga oleh halaman edit/tracking.
+ * Hak lihat detail pengajuan: pengaju, NIK terdaftar, atasan pengaju/peserta, atau
+ * manager pada rantai tiket. Dipakai juga oleh halaman edit/tracking.
  */
 async function pastikanBolehLihatDetail(jenis, header, dtl, user) {
     const cfg = JENIS[jenis]
     const nik = String(user?.nik || '')
+    const dtlNiks = dtl.map((d) => String(d[cfg.nik] ?? d.nik ?? '')).filter(Boolean)
     if (String(header[cfg.pengaju]) === nik) return true
-    if (dtl.some((d) => String(d[cfg.nik]) === nik)) return true
+    if (dtlNiks.includes(nik)) return true
+    if (String(header[cfg.approverNik] || '') === nik) return true
 
-    const [rows] = await pool.query(
-        'SELECT kar_pab_kode AS pabrik, kar_nik_atasan AS atasan FROM tkaryawan WHERE kar_Nik = ? LIMIT 1',
-        [header[cfg.pengaju]]
+    const [pernah] = await pool.query(
+        'SELECT 1 FROM tpengajuan_approval WHERE pa_jenis = ? AND pa_tiket = ? AND pa_by = ? LIMIT 1',
+        [cfg.key, header[cfg.tiket], nik]
     )
-    if (rows[0]) {
-        if (String(rows[0].atasan || '') === nik) return true
-        if (Number(header[cfg.statusAtasan]) === 1) {
-            const [mgr] = await pool.query(
-                'SELECT 1 FROM tpabrik WHERE pab_kode = ? AND manager = ? LIMIT 1',
-                [rows[0].pabrik, nik]
-            )
-            if (mgr.length > 0) return true
-        }
-    }
+    if (pernah.length > 0) return true
+
+    const info = await telusuriRantaiTiket(pool, header[cfg.pengaju], dtlNiks)
+    if (info.rantai.some((n) => String(n.nik) === nik)) return true
     return false
 }
 
@@ -630,10 +817,13 @@ export const daftarPengajuanIjin = async (req, res, next) => {
             `SELECT h.*, k.kar_nama AS pengaju_nama,
                     ji.ji_keterangan AS jenis_nama,
                     (SELECT COUNT(*) FROM tpengajuan_ijin_dtl d WHERE d.pj_tiket = h.pj_tiket) AS jumlah_karyawan,
-                    (SELECT l.lamp_id FROM tpengajuan_ijin_lampiran l
-                     WHERE l.pj_tiket = h.pj_tiket ORDER BY l.lamp_id LIMIT 1) AS lampiran_id,
-                    (SELECT l.lamp_nama FROM tpengajuan_ijin_lampiran l
-                     WHERE l.pj_tiket = h.pj_tiket ORDER BY l.lamp_id LIMIT 1) AS lampiran_nama
+                    (SELECT lk.lamp_id FROM tpengajuan_ijin_lampiran_link lk
+                     WHERE lk.pj_tiket = h.pj_tiket ORDER BY lk.lamp_id LIMIT 1) AS lampiran_id,
+                    (SELECT l.lamp_nama FROM tpengajuan_ijin_lampiran_link lk
+                     INNER JOIN tpengajuan_ijin_lampiran l ON l.lamp_id = lk.lamp_id
+                     WHERE lk.pj_tiket = h.pj_tiket ORDER BY lk.lamp_id LIMIT 1) AS lampiran_nama,
+                    (SELECT COUNT(*) FROM tpengajuan_ijin_lampiran_link lk
+                     WHERE lk.pj_tiket = h.pj_tiket) AS jumlah_lampiran
              FROM tpengajuan_ijin h
              LEFT JOIN tkaryawan k ON k.kar_Nik = h.pj_pengaju_nik
              LEFT JOIN tjenisijin ji ON ji.ji_id = h.pj_ji_id
@@ -678,28 +868,32 @@ export const detailPengajuanIjin = async (req, res, next) => {
         if (!(await pastikanBolehLihatDetail('ijin', h[0], dtl, req.user))) {
             return error(res, 'Anda tidak berhak melihat pengajuan ini', 403)
         }
-        // Metadata lampiran BLOB (isi file diambil lewat GET /ijin/lampiran/:id).
+        // Metadata lampiran BLOB (mendukung multi-foto via tpengajuan_ijin_lampiran_link).
         const [lamp] = await pool.query(
-            `SELECT lamp_id AS id, lamp_nama AS nama, lamp_mime AS mime, lamp_ukuran AS ukuran
-             FROM tpengajuan_ijin_lampiran
-             WHERE pj_tiket = ?
-             ORDER BY lamp_id LIMIT 1`,
+            `SELECT l.lamp_id AS id, l.lamp_nama AS nama, l.lamp_mime AS mime, l.lamp_ukuran AS ukuran
+             FROM tpengajuan_ijin_lampiran_link lk
+             INNER JOIN tpengajuan_ijin_lampiran l ON l.lamp_id = lk.lamp_id
+             WHERE lk.pj_tiket = ?
+             ORDER BY l.lamp_id`,
             [tiket]
         )
+        const lampList = lamp.map((x) => ({ ...x, url: `/pengajuan/ijin/lampiran/${x.id}` }))
         const [ap] = await pool.query(
             `SELECT pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by, pa_pada
              FROM tpengajuan_approval WHERE pa_jenis = 'ijin' AND pa_tiket = ?
              ORDER BY pa_tahap, pa_nik`,
             [tiket]
         )
+        const adaApprovalManual = ap.some((a) => !isCatatanAutoAcc(a.pa_catatan))
         h[0].pj_status_label = STATUS_LABEL[h[0].pj_status] || h[0].pj_status
-        h[0].lampiran = lamp[0] || null
-        h[0].lampiran_url = lamp[0] ? `/pengajuan/ijin/lampiran/${lamp[0].id}` : null
+        h[0].lampiran = lampList[0] || null
+        h[0].lampiran_url = lampList[0]?.url || null
+        h[0].lampiran_list = lampList
         h[0].approval = ap
         h[0].bisa_edit =
-            h[0].pj_status === 'menunggu_atasan' &&
+            ['menunggu_atasan', 'menunggu_manager'].includes(String(h[0].pj_status)) &&
             String(h[0].pj_pengaju_nik) === String(req.user.nik) &&
-            ap.length === 0
+            !adaApprovalManual
         success(res, { ...h[0], daftar_karyawan: dtl })
     } catch (err) {
         next(err)
@@ -717,7 +911,7 @@ export const ambilLampiranIjin = async (req, res, next) => {
         if (!id) return error(res, 'Id lampiran tidak valid', 400)
 
         const [rows] = await pool.query(
-            `SELECT lamp_id, pj_tiket, lamp_upload_nik, lamp_nama, lamp_mime, lamp_ukuran, lamp_data
+            `SELECT lamp_id, lamp_upload_nik, lamp_nama, lamp_mime, lamp_ukuran, lamp_data
              FROM tpengajuan_ijin_lampiran WHERE lamp_id = ?`,
             [id]
         )
@@ -725,29 +919,40 @@ export const ambilLampiranIjin = async (req, res, next) => {
         const l = rows[0]
 
         const roles = Array.isArray(req.user.roles) ? req.user.roles : []
-        let boleh = l.lamp_upload_nik === req.user.nik || roles.includes('atasan')
+        let boleh = l.lamp_upload_nik === req.user.nik || roles.includes('atasan') || roles.includes('manager')
 
-        if (!boleh && l.pj_tiket) {
-            const [hub] = await pool.query(
-                `SELECT 1 FROM tpengajuan_ijin h
-                 LEFT JOIN tkaryawan k ON k.kar_Nik = h.pj_pengaju_nik
-                 LEFT JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode
-                 WHERE h.pj_tiket = ?
-                   AND (h.pj_pengaju_nik = ?
-                        OR k.kar_nik_atasan = ?
-                        OR EXISTS (SELECT 1 FROM tpengajuan_ijin_dtl d
-                                   WHERE d.pj_tiket = h.pj_tiket AND d.pj_nik = ?)
-                        OR ((h.pj_status_atasan = 1
-                             OR h.pj_status IN ('menunggu_manager', 'menunggu_hrd', 'diterima', 'ditolak'))
-                            AND (p.manager = ?
-                                 OR EXISTS (SELECT 1 FROM tpengajuan_ijin_dtl d
-                                            INNER JOIN tkaryawan kd ON kd.kar_Nik = d.pj_nik
-                                            INNER JOIN tpabrik pd ON pd.pab_kode = kd.kar_pab_kode
-                                            WHERE d.pj_tiket = h.pj_tiket AND pd.manager = ?))))
-                 LIMIT 1`,
-                [l.pj_tiket, req.user.nik, req.user.nik, req.user.nik, req.user.nik, req.user.nik]
+        if (!boleh) {
+            const [hubs] = await pool.query(
+                `SELECT h.pj_tiket, h.pj_pengaju_nik, h.pj_approver_nik
+                 FROM tpengajuan_ijin_lampiran_link lk
+                 INNER JOIN tpengajuan_ijin h ON h.pj_tiket = lk.pj_tiket
+                 WHERE lk.lamp_id = ?`,
+                [id]
             )
-            boleh = hub.length > 0
+            const nik = String(req.user.nik)
+            for (const hub of hubs) {
+                if (
+                    String(hub.pj_pengaju_nik) === nik ||
+                    String(hub.pj_approver_nik || '') === nik
+                ) {
+                    boleh = true
+                    break
+                }
+                const [[dtlRows], [apHit]] = await Promise.all([
+                    pool.query('SELECT pj_nik FROM tpengajuan_ijin_dtl WHERE pj_tiket = ?', [hub.pj_tiket]),
+                    pool.query("SELECT 1 FROM tpengajuan_approval WHERE pa_jenis = 'ijin' AND pa_tiket = ? AND pa_by = ? LIMIT 1", [hub.pj_tiket, nik]),
+                ])
+                const dtlNiks = dtlRows.map((d) => String(d.pj_nik))
+                if (dtlNiks.includes(nik) || apHit.length > 0) {
+                    boleh = true
+                    break
+                }
+                const info = await telusuriRantaiTiket(pool, hub.pj_pengaju_nik, dtlNiks)
+                if (info.rantai.some((n) => String(n.nik) === nik)) {
+                    boleh = true
+                    break
+                }
+            }
         }
         if (!boleh) return error(res, 'Anda tidak berhak melihat lampiran ini', 403)
 
@@ -843,12 +1048,13 @@ export const detailPengajuanLembur = async (req, res, next) => {
              ORDER BY pa_tahap, pa_nik`,
             [tiket]
         )
+        const adaApprovalManual = ap.some((a) => !isCatatanAutoAcc(a.pa_catatan))
         h[0].pl_status_label = STATUS_LABEL[h[0].pl_status] || h[0].pl_status
         h[0].approval = ap
         h[0].bisa_edit =
-            h[0].pl_status === 'menunggu_atasan' &&
+            ['menunggu_atasan', 'menunggu_manager'].includes(String(h[0].pl_status)) &&
             String(h[0].pl_pengaju_nik) === String(req.user.nik) &&
-            ap.length === 0
+            !adaApprovalManual
         success(res, { ...h[0], daftar_karyawan: dtl })
     } catch (err) {
         next(err)
@@ -891,18 +1097,19 @@ export const editPengajuanIjin = async (req, res, next) => {
             await conn.rollback()
             return error(res, 'Hanya pengaju yang boleh mengubah pengajuan ini', 403)
         }
-        if (String(h.pj_status) !== 'menunggu_atasan') {
+        if (!['menunggu_atasan', 'menunggu_manager'].includes(String(h.pj_status))) {
             await conn.rollback()
             return error(
                 res,
-                `Pengajuan berstatus '${h.pj_status}' — edit hanya boleh saat menunggu_atasan`,
+                `Pengajuan berstatus '${h.pj_status}' — edit hanya boleh sebelum ada persetujuan`,
                 409
             )
         }
         const [ap] = await conn.query(
             `SELECT COUNT(*) AS c FROM tpengajuan_approval
-             WHERE pa_jenis = 'ijin' AND pa_tiket = ?`,
-            [tiket]
+             WHERE pa_jenis = 'ijin' AND pa_tiket = ?
+               AND (pa_catatan IS NULL OR pa_catatan NOT LIKE ?)`,
+            [tiket, `${AUTO_ACC_PREFIX}%`]
         )
         if (Number(ap[0].c) > 0) {
             await conn.rollback()
@@ -913,13 +1120,9 @@ export const editPengajuanIjin = async (req, res, next) => {
         const jenisId = b.jenis_id !== undefined ? parseInt(b.jenis_id, 10) : Number(h.pj_ji_id)
         const tanggal = String(b.tanggal ?? h.pj_ij_tanggal ?? '').slice(0, 10)
         let tanggal2 = String(b.tanggal2 ?? h.pj_ij_tanggal2 ?? tanggal ?? '').slice(0, 10)
-        const keterangan =
-            b.keterangan !== undefined ? parseInt(b.keterangan, 10) : Number(h.pj_keterangan)
         const alasan =
             b.alasan !== undefined ? String(b.alasan || '').slice(0, 100) : String(h.pj_alasan || '')
-        const lampiranId = parseInt(b.lampiran_id, 10) || null
-        const lampiranLama =
-            b.lampiran !== undefined ? String(b.lampiran || '') || null : h.pj_lampiran || null
+        const lampReq = ekstrakLampiranIds(b)
 
         if (!jenisId) {
             await conn.rollback()
@@ -932,10 +1135,6 @@ export const editPengajuanIjin = async (req, res, next) => {
         if (tanggal2 && tanggal > tanggal2) {
             await conn.rollback()
             return error(res, 'Tanggal pertama tidak boleh lebih besar dari tanggal kedua', 400)
-        }
-        if (![0, 1, 2, 3].includes(keterangan)) {
-            await conn.rollback()
-            return error(res, 'Keterangan tidak valid', 400)
         }
 
         const [jrows] = await conn.query('SELECT ji_id FROM tjenisijin WHERE ji_id = ?', [jenisId])
@@ -952,45 +1151,33 @@ export const editPengajuanIjin = async (req, res, next) => {
             }
         }
 
-        // Lampiran: boleh mempertahankan yang lama atau mengganti dengan
-        // unggahan baru yang belum dipakai pengajuan lain.
-        const [lampLamaRows] = await conn.query(
-            'SELECT lamp_id FROM tpengajuan_ijin_lampiran WHERE pj_tiket = ? ORDER BY lamp_id LIMIT 1',
-            [tiket]
-        )
-        const punyaLampiran = lampLamaRows.length > 0
-        if (keterangan === 0 && !lampiranId && !punyaLampiran && !lampiranLama) {
-            await conn.rollback()
-            return error(res, 'Keterangan Sakit wajib melampirkan foto surat dokter', 400)
-        }
-        if (lampiranId) {
-            const [l] = await conn.query(
-                'SELECT lamp_id, pj_tiket FROM tpengajuan_ijin_lampiran WHERE lamp_id = ?',
-                [lampiranId]
-            )
-            if (l.length === 0) {
+        // Lampiran opsional (multi-foto): sinkronkan tautan bila field dikirim.
+        if (lampReq.provided) {
+            const cekLamp = await validasiLampiranBaru(conn, lampReq.ids, pengaju, tiket)
+            if (!cekLamp.ok) {
                 await conn.rollback()
-                return error(res, 'Lampiran tidak ditemukan', 400)
+                return error(res, cekLamp.pesan, 400)
             }
-            if (String(l[0].pj_tiket || '') !== tiket) {
-                const [ok] = await conn.query(
-                    `SELECT 1 FROM tpengajuan_ijin_lampiran
-                     WHERE lamp_id = ? AND pj_tiket IS NULL AND lamp_upload_nik = ?`,
-                    [lampiranId, pengaju]
-                )
-                if (ok.length === 0) {
-                    await conn.rollback()
-                    return error(res, 'Lampiran tidak ditemukan atau sudah dipakai pengajuan lain', 400)
-                }
-                // Ganti lampiran lama milik tiket ini (dalam transaksi).
+            const [lamaLinks] = await conn.query(
+                'SELECT lamp_id FROM tpengajuan_ijin_lampiran_link WHERE pj_tiket = ?',
+                [tiket]
+            )
+            const lamaIds = lamaLinks.map((x) => Number(x.lamp_id))
+            await conn.query('DELETE FROM tpengajuan_ijin_lampiran_link WHERE pj_tiket = ?', [tiket])
+            for (const lid of lampReq.ids) {
                 await conn.query(
-                    'DELETE FROM tpengajuan_ijin_lampiran WHERE pj_tiket = ? AND lamp_id <> ?',
-                    [tiket, lampiranId]
+                    'INSERT INTO tpengajuan_ijin_lampiran_link (pj_tiket, lamp_id) VALUES (?, ?)',
+                    [tiket, lid]
                 )
+            }
+            // Bersihkan BLOB yang dilepas dan tidak lagi dirujuk tiket mana pun.
+            const dilepas = lamaIds.filter((id) => !lampReq.ids.includes(id))
+            for (const lid of dilepas) {
                 await conn.query(
-                    `UPDATE tpengajuan_ijin_lampiran SET pj_tiket = ?
-                     WHERE lamp_id = ? AND pj_tiket IS NULL AND lamp_upload_nik = ?`,
-                    [tiket, lampiranId, pengaju]
+                    `DELETE FROM tpengajuan_ijin_lampiran
+                     WHERE lamp_id = ?
+                       AND NOT EXISTS (SELECT 1 FROM tpengajuan_ijin_lampiran_link WHERE lamp_id = ?)`,
+                    [lid, lid]
                 )
             }
         }
@@ -1015,14 +1202,20 @@ export const editPengajuanIjin = async (req, res, next) => {
             await conn.rollback()
             return error(res, 'Ada NIK yang dimasukkan dua kali dalam daftar', 400)
         }
-        for (const nik of niks) {
+        if (tipe === 'kolektif') {
+            const cekKol = await validasiKaryawanKolektif(conn, pengaju, niks)
+            if (!cekKol.ok) {
+                await conn.rollback()
+                return error(res, cekKol.pesan, cekKol.status)
+            }
+        } else {
             const [k] = await conn.query(
                 'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
-                [nik]
+                [pengaju]
             )
             if (k.length === 0) {
                 await conn.rollback()
-                return error(res, `NIK ${nik} tidak ada atau tidak aktif`, 400)
+                return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
             }
         }
 
@@ -1062,12 +1255,25 @@ export const editPengajuanIjin = async (req, res, next) => {
             return error(res, 'Format jam akhir tidak valid (HH:MM:SS)', 400)
         }
 
+        const kelompok = await rencanakanKelompokPengajuan(conn, pengaju, niks)
+        if (kelompok.length > 1) {
+            await conn.rollback()
+            return error(
+                res,
+                'Peserta yang diubah memiliki jalur atasan berbeda. Pertahankan peserta dengan jalur sama, lalu buat pengajuan terpisah untuk peserta jalur lain.',
+                400
+            )
+        }
+        const grp = kelompok[0]
+
         await conn.query(
             `UPDATE tpengajuan_ijin
              SET pj_ji_id = ?, pj_ij_tanggal = ?, pj_ij_tanggal2 = ?,
-                 pj_jam = ?, pj_jam2 = ?, pj_keterangan = ?, pj_alasan = ?, pj_lampiran = ?
+                 pj_jam = ?, pj_jam2 = ?, pj_alasan = ?,
+                 pj_status = ?, pj_approver_nik = ?, pj_approver_level = ?,
+                 pj_diedit_pada = NOW()
              WHERE pj_tiket = ?`,
-            [jenisId, tanggal, tanggal2, jam, jam2, keterangan, alasan, lampiranLama, tiket]
+            [jenisId, tanggal, tanggal2, jam, jam2, alasan, grp.status, grp.approverNik, grp.approverLevel, tiket]
         )
         await conn.query('DELETE FROM tpengajuan_ijin_dtl WHERE pj_tiket = ?', [tiket])
         for (const nik of niks) {
@@ -1076,12 +1282,25 @@ export const editPengajuanIjin = async (req, res, next) => {
                 [tiket, nik]
             )
         }
+        await conn.query(
+            `DELETE FROM tpengajuan_approval
+             WHERE pa_jenis = 'ijin' AND pa_tiket = ? AND pa_catatan LIKE ?`,
+            [tiket, `${AUTO_ACC_PREFIX}%`]
+        )
+        for (const auto of grp.autoAccList) {
+            await conn.query(
+                `INSERT INTO tpengajuan_approval
+                    (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
+                 VALUES ('ijin', ?, ?, ?, 1, NULL, ?, ?)`,
+                [tiket, auto.nik, auto.tahap, auto.catatan, pengaju]
+            )
+        }
         await conn.commit()
 
         success(
             res,
-            { tiket, tipe, jumlah_karyawan: niks.length, niks },
-            `Pengajuan izin ${tiket} diperbarui (masih menunggu atasan)`
+            { tiket, tipe, status: grp.status, jumlah_karyawan: niks.length, niks },
+            `Pengajuan izin ${tiket} diperbarui (${grp.labelPesan})`
         )
     } catch (err) {
         try { await conn.rollback() } catch { /* abaikan */ }
@@ -1114,18 +1333,19 @@ export const editPengajuanLembur = async (req, res, next) => {
             await conn.rollback()
             return error(res, 'Hanya pengaju yang boleh mengubah pengajuan ini', 403)
         }
-        if (String(h.pl_status) !== 'menunggu_atasan') {
+        if (!['menunggu_atasan', 'menunggu_manager'].includes(String(h.pl_status))) {
             await conn.rollback()
             return error(
                 res,
-                `Pengajuan berstatus '${h.pl_status}' — edit hanya boleh saat menunggu_atasan`,
+                `Pengajuan berstatus '${h.pl_status}' — edit hanya boleh sebelum ada persetujuan`,
                 409
             )
         }
         const [ap] = await conn.query(
             `SELECT COUNT(*) AS c FROM tpengajuan_approval
-             WHERE pa_jenis = 'lembur' AND pa_tiket = ?`,
-            [tiket]
+             WHERE pa_jenis = 'lembur' AND pa_tiket = ?
+               AND (pa_catatan IS NULL OR pa_catatan NOT LIKE ?)`,
+            [tiket, `${AUTO_ACC_PREFIX}%`]
         )
         if (Number(ap[0].c) > 0) {
             await conn.rollback()
@@ -1152,18 +1372,6 @@ export const editPengajuanLembur = async (req, res, next) => {
             if (!tanggalKolektif) {
                 await conn.rollback()
                 return error(res, 'Tanggal wajib diisi', 400)
-            }
-            if (!pabrik) {
-                await conn.rollback()
-                return error(res, 'Pabrik wajib dipilih', 400)
-            }
-            const [prows] = await conn.query(
-                'SELECT pab_kode FROM tpabrik WHERE pab_kode = ? LIMIT 1',
-                [pabrik]
-            )
-            if (prows.length === 0) {
-                await conn.rollback()
-                return error(res, `Pabrik ${pabrik} tidak dikenal`, 400)
             }
         }
 
@@ -1210,14 +1418,33 @@ export const editPengajuanLembur = async (req, res, next) => {
             })
         }
 
-        for (const d of detail) {
+        if (tipe === 'kolektif') {
+            const cekKol = await validasiKaryawanKolektif(
+                conn,
+                pengaju,
+                detail.map((d) => d.nik)
+            )
+            if (!cekKol.ok) {
+                await conn.rollback()
+                return error(res, cekKol.pesan, cekKol.status)
+            }
+            if (pabrik && pabrik !== cekKol.pabrik) {
+                await conn.rollback()
+                return error(
+                    res,
+                    'Pengajuan kolektif hanya boleh menggunakan pabrik yang sama dengan akun Anda',
+                    403
+                )
+            }
+            pabrik = cekKol.pabrik
+        } else {
             const [k] = await conn.query(
                 'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
-                [d.nik]
+                [pengaju]
             )
             if (k.length === 0) {
                 await conn.rollback()
-                return error(res, `NIK ${d.nik} tidak ada atau tidak aktif`, 400)
+                return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
             }
         }
 
@@ -1240,11 +1467,37 @@ export const editPengajuanLembur = async (req, res, next) => {
                 ? String(b.jenis_kerja || '').slice(0, 100)
                 : String(h.pl_jenis_kerja || '')
 
+        const kelompok = await rencanakanKelompokPengajuan(
+            conn,
+            pengaju,
+            detail.map((d) => d.nik)
+        )
+        if (kelompok.length > 1) {
+            await conn.rollback()
+            return error(
+                res,
+                'Peserta yang diubah memiliki jalur atasan berbeda. Pertahankan peserta dengan jalur sama, lalu buat pengajuan terpisah untuk peserta jalur lain.',
+                400
+            )
+        }
+        const grp = kelompok[0]
+
         await conn.query(
             `UPDATE tpengajuan_lembur
-             SET pl_tanggal = ?, pl_pab_kode = ?, pl_bagian = ?, pl_jenis_kerja = ?
+             SET pl_tanggal = ?, pl_pab_kode = ?, pl_bagian = ?, pl_jenis_kerja = ?,
+                 pl_status = ?, pl_approver_nik = ?, pl_approver_level = ?,
+                 pl_diedit_pada = NOW()
              WHERE pl_tiket = ?`,
-            [tipe === 'kolektif' ? tanggalKolektif : null, pabrikHeader, bagian, jenisKerja, tiket]
+            [
+                tipe === 'kolektif' ? tanggalKolektif : null,
+                pabrikHeader,
+                bagian,
+                jenisKerja,
+                grp.status,
+                grp.approverNik,
+                grp.approverLevel,
+                tiket,
+            ]
         )
         await conn.query('DELETE FROM tpengajuan_lembur_dtl WHERE pl_tiket = ?', [tiket])
         for (const d of detail) {
@@ -1255,12 +1508,25 @@ export const editPengajuanLembur = async (req, res, next) => {
                 [tiket, d.nik, d.tanggal, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
             )
         }
+        await conn.query(
+            `DELETE FROM tpengajuan_approval
+             WHERE pa_jenis = 'lembur' AND pa_tiket = ? AND pa_catatan LIKE ?`,
+            [tiket, `${AUTO_ACC_PREFIX}%`]
+        )
+        for (const auto of grp.autoAccList) {
+            await conn.query(
+                `INSERT INTO tpengajuan_approval
+                    (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
+                 VALUES ('lembur', ?, ?, ?, 1, NULL, ?, ?)`,
+                [tiket, auto.nik, auto.tahap, auto.catatan, pengaju]
+            )
+        }
         await conn.commit()
 
         success(
             res,
-            { tiket, tipe, jumlah_baris: detail.length },
-            `Pengajuan lembur ${tiket} diperbarui (masih menunggu atasan)`
+            { tiket, tipe, status: grp.status, jumlah_baris: detail.length },
+            `Pengajuan lembur ${tiket} diperbarui (${grp.labelPesan})`
         )
     } catch (err) {
         try { await conn.rollback() } catch { /* abaikan */ }
@@ -1269,3 +1535,95 @@ export const editPengajuanLembur = async (req, res, next) => {
         conn.release()
     }
 }
+
+/**
+ * DELETE /pengajuan/:jenis/:tiket
+ * Membatalkan pengajuan (soft-cancel -> status 'dibatalkan') sebelum ada keputusan manual.
+ */
+function buatHandlerBatalkan(jenis) {
+    const cfg = JENIS[jenis]
+    return async (req, res, next) => {
+        const tiket = String(req.params.tiket || '').trim()
+        const pengaju = String(req.user.nik)
+        if (!tiket) return error(res, 'Nomor tiket tidak valid', 400)
+
+        const conn = await pool.getConnection()
+        try {
+            await conn.beginTransaction()
+            const [rows] = await conn.query(
+                `SELECT ${cfg.tiket} AS tiket, ${cfg.pengaju} AS pengaju, ${cfg.status} AS status
+                 FROM ${cfg.header} WHERE ${cfg.tiket} = ? FOR UPDATE`,
+                [tiket]
+            )
+            if (rows.length === 0) {
+                await conn.rollback()
+                return error(res, `Pengajuan ${cfg.label.toLowerCase()} tidak ditemukan`, 404)
+            }
+            const row = rows[0]
+            if (String(row.pengaju) !== pengaju) {
+                await conn.rollback()
+                return error(res, 'Hanya pengaju asli yang dapat membatalkan pengajuan ini', 403)
+            }
+            if (!['menunggu_atasan', 'menunggu_manager'].includes(row.status)) {
+                await conn.rollback()
+                return error(res, 'Pengajuan tidak dapat dibatalkan karena sudah diproses', 409)
+            }
+            const [sudah] = await conn.query(
+                `SELECT 1 FROM tpengajuan_approval
+                 WHERE pa_jenis = ? AND pa_tiket = ?
+                   AND (pa_catatan IS NULL OR pa_catatan NOT LIKE ?)
+                 LIMIT 1`,
+                [cfg.key, tiket, `${AUTO_ACC_PREFIX}%`]
+            )
+            if (sudah.length > 0) {
+                await conn.rollback()
+                return error(res, 'Pengajuan sudah diproses atasan sehingga tidak dapat dibatalkan', 409)
+            }
+
+            await conn.query(
+                `UPDATE ${cfg.header}
+                 SET ${cfg.status} = 'dibatalkan',
+                     ${cfg.approverNik} = NULL,
+                     ${cfg.approverLevel} = NULL
+                 WHERE ${cfg.tiket} = ?`,
+                [tiket]
+            )
+            // Lepas lampiran izin & hapus BLOB fisik bila tidak lagi dirujuk tiket pecahan lain.
+            if (jenis === 'ijin') {
+                const [links] = await conn.query(
+                    'SELECT lamp_id FROM tpengajuan_ijin_lampiran_link WHERE pj_tiket = ?',
+                    [tiket]
+                )
+                if (links.length > 0) {
+                    await conn.query(
+                        'DELETE FROM tpengajuan_ijin_lampiran_link WHERE pj_tiket = ?',
+                        [tiket]
+                    )
+                    for (const rowLamp of links) {
+                        await conn.query(
+                            `DELETE FROM tpengajuan_ijin_lampiran
+                             WHERE lamp_id = ?
+                               AND NOT EXISTS (SELECT 1 FROM tpengajuan_ijin_lampiran_link WHERE lamp_id = ?)`,
+                            [rowLamp.lamp_id, rowLamp.lamp_id]
+                        )
+                    }
+                }
+            }
+            await conn.commit()
+
+            success(
+                res,
+                { tiket, status: 'dibatalkan' },
+                `Pengajuan ${cfg.label.toLowerCase()} ${tiket} telah dibatalkan`
+            )
+        } catch (err) {
+            try { await conn.rollback() } catch { /* abaikan */ }
+            next(err)
+        } finally {
+            conn.release()
+        }
+    }
+}
+
+export const batalkanPengajuanIjin = buatHandlerBatalkan('ijin')
+export const batalkanPengajuanLembur = buatHandlerBatalkan('lembur')

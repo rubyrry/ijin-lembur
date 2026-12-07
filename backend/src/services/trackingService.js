@@ -2,9 +2,16 @@ import {
     JENIS,
     STATUS_LABEL,
     normalisasiJenis,
-    kolomTahap,
     gagal,
 } from '../helpers/approvalConfig.js'
+import {
+    AUTO_ACC_PREFIX,
+    isCatatanAutoAcc,
+    telusuriRantaiTiket,
+    susunTahapanDinamis,
+    labelTahapDinamis,
+    urutanTahap,
+} from '../helpers/rantaiAtasan.js'
 
 /**
  * Tracking / riwayat pengajuan untuk karyawan.
@@ -19,52 +26,12 @@ import {
  * kolom status/timestamp yang sudah dipakai approval Hari 2.
  */
 
-const TAHAP = ['atasan', 'manager', 'hrd']
-const LABEL_TAHAP = { atasan: 'Atasan', manager: 'Manager', hrd: 'HRD' }
-
 function inClause(values) {
     return values.map(() => '?').join(', ')
 }
 
 function teksTanggal(v) {
     return v ? String(v).slice(0, 10) : null
-}
-
-function labelTahap(t) {
-    return LABEL_TAHAP[t] || t
-}
-
-/** Status ringkas satu tahap dari kolom header (bukan dari UI). */
-function statusTahap(header, cfg, tahap) {
-    const kolom = kolomTahap(cfg, tahap)
-    const status = header[kolom.status]
-    const oleh = header[kolom.by] || null
-    const pada = header[kolom.tgl] || null
-    const catatan = header[kolom.catatan] || null
-
-    let kode = 'menunggu'
-    if (Number(status) === 1) kode = 'disetujui'
-    else if (Number(status) === 2) kode = 'ditolak'
-    else if (oleh || pada) kode = 'sebagian'
-
-    const label =
-        kode === 'disetujui'
-            ? 'Disetujui'
-            : kode === 'ditolak'
-              ? 'Ditolak'
-              : kode === 'sebagian'
-                ? 'Diproses sebagian'
-                : 'Menunggu'
-
-    return {
-        tahap,
-        label: labelTahap(tahap),
-        status: kode,
-        status_label: label,
-        oleh_nik: oleh,
-        pada,
-        catatan,
-    }
 }
 
 async function ambilKaryawan(conn, niks) {
@@ -97,25 +64,30 @@ async function petaNamaApprover(conn, nilai) {
  * atau manager pabrik pengaju. Backend tetap sumber kebenaran; UI tidak
  * dipercaya.
  */
-async function pastikanBolehLihat(conn, cfg, header, dtl, nik) {
+async function pastikanBolehLihat(conn, cfg, header, dtl, nik, rantaiInfo) {
     const nikLogin = String(nik || '')
     if (String(header[cfg.pengaju]) === nikLogin) return
     if (dtl.some((d) => String(d[cfg.nik]) === nikLogin)) return
+    if (String(header[cfg.approverNik] || '') === nikLogin) return
 
-    const [pengajuRows] = await conn.query(
-        'SELECT kar_pab_kode AS pabrik, kar_nik_atasan AS atasan_nik FROM tkaryawan WHERE kar_Nik = ?',
-        [header[cfg.pengaju]]
+    const [pernah] = await conn.query(
+        'SELECT 1 FROM tpengajuan_approval WHERE pa_jenis = ? AND pa_tiket = ? AND pa_by = ? LIMIT 1',
+        [cfg.key, header[cfg.tiket], nikLogin]
     )
-    const pengaju = pengajuRows[0]
-    if (pengaju) {
-        if (String(pengaju.atasan_nik || '') === nikLogin) return
-        if (Number(header[cfg.statusAtasan]) === 1) {
-            const [mgr] = await conn.query(
-                'SELECT 1 FROM tpabrik WHERE pab_kode = ? AND manager = ? LIMIT 1',
-                [pengaju.pabrik, nikLogin]
-            )
-            if (mgr.length > 0) return
-        }
+    if (pernah.length > 0) return
+
+    const nodeRantai = (rantaiInfo?.rantai || []).find((n) => String(n.nik) === nikLogin)
+    if (nodeRantai) {
+        const [hrdRows] = await conn.query(
+            "SELECT 1 FROM tpengajuan_approval WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap = 'hrd' LIMIT 1",
+            [cfg.key, header[cfg.tiket]]
+        )
+        const hrdSudahSentuh =
+            hrdRows.length > 0 ||
+            Boolean(header[cfg.hrdUbahPada]) ||
+            ['menunggu_hrd', 'diterima', 'ditolak', 'sebagian'].includes(String(header[cfg.status]))
+        const levelHeader = Number(header[cfg.approverLevel] || 1)
+        if (hrdSudahSentuh || nodeRantai.level <= levelHeader) return
     }
 
     throw gagal('Anda tidak berhak melihat pengajuan ini', 403)
@@ -178,9 +150,10 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                         ? '(SELECT tj.ji_keterangan FROM tjenisijin tj WHERE tj.ji_id = h.pj_ji_id)'
                         : 'h.pl_jenis_kerja'} AS jenis_nama,
                     k.kar_nama AS pengaju_nama,
-                    (SELECT COUNT(*) FROM \`${cfg.dtl}\` d WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS jumlah_karyawan,
+                    (SELECT COUNT(DISTINCT d.\`${cfg.nik}\`) FROM \`${cfg.dtl}\` d WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS jumlah_karyawan,
                     (SELECT COUNT(*) FROM tpengajuan_approval a
-                      WHERE a.pa_jenis = ? AND a.pa_tiket = h.\`${cfg.tiket}\`) AS jumlah_approval,
+                      WHERE a.pa_jenis = ? AND a.pa_tiket = h.\`${cfg.tiket}\`
+                        AND (a.pa_catatan IS NULL OR a.pa_catatan NOT LIKE ?)) AS jumlah_approval,
                     ${cfg.key === 'ijin'
                         ? `(SELECT d.pj_ij_nomor FROM tpengajuan_ijin_dtl d
                             WHERE d.pj_tiket = h.pj_tiket AND d.pj_ij_nomor IS NOT NULL LIMIT 1)`
@@ -195,7 +168,7 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
              WHERE ${where.join(' AND ')}
              ORDER BY h.\`${cfg.tanggalBuat}\` DESC
              LIMIT ?`,
-            [cfg.key, ...params, batasAmbil]
+            [cfg.key, `${AUTO_ACC_PREFIX}%`, ...params, batasAmbil]
         )
 
         for (const r of rows) {
@@ -219,7 +192,7 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                 nomor_dokumen: r.nomor_dokumen || null,
                 ada_panggilan: cfg.key === 'lembur' ? Boolean(r.ada_panggilan) : false,
                 bisa_edit:
-                    statusHeader === 'menunggu_atasan' &&
+                    ['menunggu_atasan', 'menunggu_manager'].includes(statusHeader) &&
                     String(r[cfg.pengaju]) === String(nik) &&
                     Number(r.jumlah_approval || 0) === 0,
             })
@@ -255,9 +228,10 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
     )
     if (dtl.length === 0) throw gagal('Pengajuan tidak memiliki daftar karyawan', 400)
 
-    await pastikanBolehLihat(conn, cfg, header, dtl, nik)
-
     const niks = [...new Set(dtl.map((d) => String(d[cfg.nik])))]
+    const rantaiInfo = await telusuriRantaiTiket(conn, header[cfg.pengaju], niks)
+    await pastikanBolehLihat(conn, cfg, header, dtl, nik, rantaiInfo)
+
     const karyawan = await ambilKaryawan(conn, niks)
     const peta = new Map(karyawan.map((k) => [String(k.nik), k]))
 
@@ -325,17 +299,26 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
          FROM tpengajuan_approval
          WHERE pa_jenis = ? AND pa_tiket = ?
          GROUP BY pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by, pa_pada
-         ORDER BY pa_pada ASC, FIELD(pa_tahap, 'atasan', 'manager', 'hrd')`,
+         ORDER BY pa_pada ASC`,
         [cfg.key, nomorTiket]
     )
-    const namaApprover = await petaNamaApprover(conn, keputusanRows.map((r) => r.pa_by))
+    keputusanRows.sort(
+        (a, b) =>
+            String(a.pada || '').localeCompare(String(b.pada || '')) ||
+            urutanTahap(a.pa_tahap) - urutanTahap(b.pa_tahap)
+    )
+    const namaApprover = await petaNamaApprover(
+        conn,
+        keputusanRows.map((r) => r.pa_by)
+    )
     const keputusan = keputusanRows.map((r) => {
         const olehNik = String(r.pa_by || '')
+        const autoAcc = Number(r.pa_status) === 1 && isCatatanAutoAcc(r.pa_catatan)
         return {
             tahap: r.pa_tahap,
-            tahap_label: labelTahap(r.pa_tahap),
+            tahap_label: labelTahapDinamis(r.pa_tahap, rantaiInfo.rantai),
             status: Number(r.pa_status) === 1 ? 'setuju' : 'tolak',
-            status_label: Number(r.pa_status) === 1 ? 'Setuju' : 'Tolak',
+            status_label: Number(r.pa_status) === 1 ? (autoAcc ? 'Disetujui otomatis' : 'Setuju') : 'Tolak',
             oleh_nik: olehNik || null,
             oleh_nama: namaApprover.get(olehNik) || olehNik || null,
             pada: r.pada,
@@ -346,38 +329,49 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
         }
     })
 
-    const tahapan = TAHAP.map((t) => statusTahap(header, cfg, t))
-    for (const t of tahapan) {
-        t.oleh_nama = t.oleh_nik ? namaApprover.get(String(t.oleh_nik)) || t.oleh_nik : null
-    }
+    const tahapan = susunTahapanDinamis(
+        header,
+        cfg,
+        rantaiInfo,
+        keputusan,
+        namaApprover,
+        niks.length
+    )
 
-    /* ── Lampiran (hanya izin yang memiliki tabel lampiran) ── */
+    /* ── Lampiran (mendukung multi-foto via tpengajuan_ijin_lampiran_link) ── */
     let lampiran = null
+    let lampiranList = []
     if (key === 'ijin') {
         const [lamp] = await conn.query(
-            `SELECT lamp_id AS id, lamp_nama AS nama, lamp_mime AS mime, lamp_ukuran AS ukuran
-             FROM tpengajuan_ijin_lampiran
-             WHERE pj_tiket = ?
-             ORDER BY lamp_id LIMIT 1`,
+            `SELECT l.lamp_id AS id, l.lamp_nama AS nama, l.lamp_mime AS mime, l.lamp_ukuran AS ukuran
+             FROM tpengajuan_ijin_lampiran_link lk
+             INNER JOIN tpengajuan_ijin_lampiran l ON l.lamp_id = lk.lamp_id
+             WHERE lk.pj_tiket = ?
+             ORDER BY l.lamp_id`,
             [nomorTiket]
         )
-        if (lamp[0]) {
-            lampiran = {
-                ...lamp[0],
-                url: `/pengajuan/ijin/lampiran/${lamp[0].id}`,
-            }
-        }
+        lampiranList = lamp.map((x) => ({
+            ...x,
+            url: `/pengajuan/ijin/lampiran/${x.id}`,
+        }))
+        lampiran = lampiranList[0] || null
     }
 
     const [jumlahApproval] = await conn.query(
-        'SELECT COUNT(*) AS c FROM tpengajuan_approval WHERE pa_jenis = ? AND pa_tiket = ?',
-        [cfg.key, nomorTiket]
+        `SELECT COUNT(*) AS c FROM tpengajuan_approval
+         WHERE pa_jenis = ? AND pa_tiket = ?
+           AND (pa_catatan IS NULL OR pa_catatan NOT LIKE ?)`,
+        [cfg.key, nomorTiket, `${AUTO_ACC_PREFIX}%`]
     )
     const statusHeader = String(header[cfg.status])
     const bisaEdit =
-        statusHeader === 'menunggu_atasan' &&
+        ['menunggu_atasan', 'menunggu_manager'].includes(statusHeader) &&
         String(header[cfg.pengaju]) === String(nik) &&
         Number(jumlahApproval[0].c) === 0
+    const approverNik = header[cfg.approverNik] ? String(header[cfg.approverNik]) : null
+    const approverNode = approverNik
+        ? rantaiInfo.rantai.find((n) => String(n.nik) === approverNik) || null
+        : null
 
     // Rentang tanggal: izin dari header, lembur dari rincian (satu tiket bisa
     // memuat beberapa tanggal).
@@ -397,9 +391,19 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
     )
 
     let jenisNama = null
+    let keteranganHrd = null
     if (key === 'ijin') {
-        const [j] = await conn.query('SELECT ji_keterangan FROM tjenisijin WHERE ji_id = ?', [header.pj_ji_id])
+        const [[j], [ketRows]] = await Promise.all([
+            conn.query('SELECT ji_keterangan FROM tjenisijin WHERE ji_id = ?', [header.pj_ji_id]),
+            conn.query(
+                'SELECT ij_keterangan FROM tijin WHERE no_tiket = ? AND ij_keterangan IS NOT NULL LIMIT 1',
+                [nomorTiket]
+            ),
+        ])
         jenisNama = j[0]?.ji_keterangan || null
+        if (ketRows[0] && ketRows[0].ij_keterangan !== null && ketRows[0].ij_keterangan !== undefined) {
+            keteranganHrd = Number(ketRows[0].ij_keterangan)
+        }
     } else {
         jenisNama = header.pl_jenis_kerja || null
     }
@@ -408,6 +412,7 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
         jenis: cfg.key,
         jenis_label: cfg.label,
         jenis_nama: jenisNama,
+        keterangan_hrd: keteranganHrd,
         tiket: nomorTiket,
         ...header,
         status: statusHeader,
@@ -419,7 +424,19 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
         tahapan,
         keputusan,
         lampiran,
+        lampiran_list: lampiranList,
         bisa_edit: bisaEdit,
+        approver_saat_ini: approverNode
+            ? {
+                  nik: approverNode.nik,
+                  nama: approverNode.nama,
+                  jabatan: approverNode.jab_nama,
+                  jenkel: approverNode.jenkel,
+                  is_manager: approverNode.is_manager,
+              }
+            : null,
+        rantai_terputus: rantaiInfo.terputus,
+        peringatan_atasan: rantaiInfo.terputusAlasan,
         /** Untuk UI: label dokumen yang diterbitkan HRD. */
         label_dokumen: cfg.nomorDok,
     }

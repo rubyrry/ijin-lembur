@@ -31,9 +31,9 @@
         </div>
 
         <div class="kartu ringkas-approval">
-          <div>
+          <div :class="{ 'is-multiline': ketMultiline }">
             <div class="angka">{{ totalPengajuan }}</div>
-            <div class="ket">pengajuan yang melibatkan Anda</div>
+            <div ref="ketEl" class="ket">pengajuan yang melibatkan Anda</div>
           </div>
           <FilterSheet
             v-model="filter"
@@ -61,7 +61,16 @@
         <div class="tab-slide-stage">
           <Transition :name="arahJenis" mode="out-in">
             <div :key="jenis">
-              <div v-if="memuat" class="kosong">Memuat pengajuan...</div>
+              <div v-if="memuat" class="skeleton-stack" aria-busy="true" aria-label="Memuat pengajuan">
+                <div v-for="n in 3" :key="n" class="skeleton-card">
+                  <div class="skeleton-row">
+                    <div class="skeleton" style="width: 56px; height: 20px" />
+                    <div class="skeleton" style="width: 112px; height: 22px" />
+                  </div>
+                  <div class="skeleton" style="width: 48%; height: 16px" />
+                  <div class="skeleton" style="width: 78%; height: 13px" />
+                </div>
+              </div>
 
               <template v-else>
                 <div
@@ -74,7 +83,11 @@
                     <span class="type-tag" :class="p.jenis === 'lembur' ? 'tag-lembur' : 'tag-izin'">
                       {{ p.jenis_label }}
                     </span>
-                    <StatusBadge size="sm" :status="p.status" :label="p.status_label" />
+                    <StatusBadge
+                      size="sm"
+                      :status="p.status"
+                      :label="p.status === 'dibatalkan' ? (p.saya_pengaju ? 'Dibatalkan oleh Anda' : 'Dibatalkan') : p.status_label"
+                    />
                   </div>
 
                   <div class="tiket-kode">{{ p.tiket }}</div>
@@ -167,7 +180,16 @@
         <div class="tab-slide-stage">
           <Transition :name="arahDokumen" mode="out-in">
             <div :key="jenisDokumen">
-              <div v-if="memuat" class="kosong">Memuat dokumen terbit...</div>
+              <div v-if="memuat" class="skeleton-stack" aria-busy="true" aria-label="Memuat dokumen terbit">
+                <div v-for="n in 3" :key="n" class="skeleton-card">
+                  <div class="skeleton-row">
+                    <div class="skeleton" style="width: 56px; height: 20px" />
+                    <div class="skeleton" style="width: 72px; height: 22px" />
+                  </div>
+                  <div class="skeleton" style="width: 52%; height: 16px" />
+                  <div class="skeleton" style="width: 74%; height: 13px" />
+                </div>
+              </div>
 
               <template v-else>
                 <template v-if="jenisDokumen === 'ijin'">
@@ -254,6 +276,21 @@ const opsiStatus = [
   { value: "diterima", label: "Diterima" },
   { value: "ditolak", label: "Ditolak" },
 ];
+
+const ketEl = ref<HTMLElement | null>(null);
+const ketMultiline = ref(false);
+
+watch(ketEl, (el, _prev, onCleanup) => {
+  if (!el) return;
+  const cek = () => {
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || 17;
+    ketMultiline.value = el.getBoundingClientRect().height > lh * 1.4;
+  };
+  cek();
+  const ro = new ResizeObserver(cek);
+  ro.observe(el);
+  onCleanup(() => ro.disconnect());
+});
 
 const route = useRoute();
 const router = useRouter();

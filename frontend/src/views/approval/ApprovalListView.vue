@@ -22,9 +22,9 @@
     </div>
 
     <div class="kartu ringkas-approval">
-      <div>
+      <div :class="{ 'is-multiline': ketMultiline }">
         <div class="angka">{{ ringkasan }}</div>
-        <div class="ket">menunggu persetujuan Anda</div>
+        <div ref="ketEl" class="ket">menunggu persetujuan Anda</div>
       </div>
       <FilterSheet
         v-model="filter"
@@ -58,7 +58,16 @@
 
     <Transition name="tab-fade" mode="out-in">
       <div :key="`${peran}-${jenis}`">
-        <div v-if="memuat" class="kosong">Memuat pengajuan...</div>
+        <div v-if="memuat" class="skeleton-stack" aria-busy="true" aria-label="Memuat pengajuan">
+          <div v-for="n in 3" :key="n" class="skeleton-card">
+            <div class="skeleton-row">
+              <div class="skeleton" style="width: 56px; height: 20px" />
+              <div class="skeleton" style="width: 118px; height: 22px" />
+            </div>
+            <div class="skeleton" style="width: 50%; height: 16px" />
+            <div class="skeleton" style="width: 80%; height: 13px" />
+          </div>
+        </div>
         <template v-else>
           <div
             v-for="row in rows"
@@ -152,6 +161,20 @@ const halaman = ref(1);
 const totalHalaman = ref(1);
 const totalData = ref(0);
 const ringkasan = ref(0);
+const ketEl = ref<HTMLElement | null>(null);
+const ketMultiline = ref(false);
+
+watch(ketEl, (el, _prev, onCleanup) => {
+  if (!el) return;
+  const cek = () => {
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || 17;
+    ketMultiline.value = el.getBoundingClientRect().height > lh * 1.4;
+  };
+  cek();
+  const ro = new ResizeObserver(cek);
+  ro.observe(el);
+  onCleanup(() => ro.disconnect());
+});
 
 const labelStatus: Record<string, string> = {
   menunggu_atasan: "Menunggu Atasan",

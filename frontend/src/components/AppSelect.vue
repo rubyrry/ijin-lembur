@@ -20,7 +20,7 @@
       <span class="as-value" :class="{ 'is-placeholder': !opsiTerpilih }">
         {{ opsiTerpilih ? opsiTerpilih.label : placeholder || "Pilih..." }}
       </span>
-      <svg class="as-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <svg v-if="!disabled" class="as-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path
           d="M5.5 7.75L10 12.25L14.5 7.75"
           stroke="currentColor"

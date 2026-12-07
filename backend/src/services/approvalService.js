@@ -8,24 +8,28 @@ import {
     potong,
     gagal,
     statusTahap,
-    kolomTahap,
 } from '../helpers/approvalConfig.js'
+import {
+    telusuriRantaiTiket,
+    cariAtasanBerikutnya,
+    labelTahapDinamis,
+} from '../helpers/rantaiAtasan.js'
 
 /**
- * Service approval Atasan & Manager.
+ * Service approval berjenjang Atasan -> ... -> Manager (murni `kar_nik_atasan`).
  *
- * Keputusan disimpan per NIK di tpengajuan_approval. Status header hanya
- * berpindah ke tahap berikutnya setelah SEMUA NIK pada tiket disetujui pada
- * tahap tersebut. Ini memungkinkan approval "pilih karyawan" (checkbox)
- * tanpa mengubah skema header.
+ * Setiap tingkat atasan menyimpan keputusan per NIK pada `tpengajuan_approval`
+ * dengan `pa_tahap`:
+ *   - `atasan_1`, `atasan_2`, `atasan_3`, ... untuk jenjang non-Manager
+ *   - `manager` untuk jenjang terakhir berjabatan MANAGER/DIREKTUR
+ *   - `hrd` untuk approval final HRD
  *
- * Semua fungsi yang mengubah data menerima `conn` yang sudah berada di dalam
- * transaksi (controller yang commit/rollback). Header selalu dikunci dengan
- * SELECT ... FOR UPDATE agar dua approval bersamaan tidak memproses tiket
- * yang sama dua kali.
+ * `approver_nik` & `approver_level` pada header selalu mencatat siapa yang
+ * sedang mendapat giliran memproses saat ini (NULL bila sudah di HRD, final,
+ * atau rantai terputus karena atasan berikutnya belum diatur/non-aktif).
  */
 
-const STATUS_IZIN = ['menunggu_atasan', 'menunggu_manager', 'menunggu_hrd', 'diterima', 'ditolak']
+const STATUS_IZIN = ['menunggu_atasan', 'menunggu_manager', 'menunggu_hrd', 'diterima', 'ditolak', 'sebagian']
 
 export function cfgJenis(jenis) {
     const key = normalisasiJenis(jenis)
@@ -69,9 +73,9 @@ async function ambilKaryawan(conn, niks) {
     return rows
 }
 
-/** Semua NIK pada tiket (dari detail). */
+/** Semua NIK unik pada tiket (dari detail; lembur bisa punya banyak tanggal per NIK). */
 function nikTiket(dtl, cfg) {
-    return dtl.map((d) => String(d[cfg.nik]))
+    return [...new Set(dtl.map((d) => String(d[cfg.nik])))]
 }
 
 /** Riwayat keputusan per NIK untuk satu tiket. */
@@ -83,97 +87,69 @@ export async function ambilApproval(conn, jenis, tiket) {
          LEFT JOIN tkaryawan k ON k.kar_Nik = a.pa_nik
          LEFT JOIN tkaryawan b ON b.kar_Nik = a.pa_by
          WHERE a.pa_jenis = ? AND a.pa_tiket = ?
-         ORDER BY a.pa_tahap, a.pa_nik`,
+         ORDER BY a.pa_pada ASC, a.pa_tahap, a.pa_nik`,
         [jenis, tiket]
     )
     return rows
 }
 
-/** Validasi hak Atasan: pengaju tiket harus bawahan langsung NIK login. */
-async function pastikanAtasan(conn, cfg, header, nikLogin) {
-    const [rows] = await conn.query(
-        'SELECT kar_Nik AS nik, kar_nama AS nama, kar_nik_atasan AS atasan_nik FROM tkaryawan WHERE kar_Nik = ?',
-        [header[cfg.pengaju]]
-    )
-    if (rows.length === 0) throw gagal('Data pengaju tidak ditemukan', 404)
-    const pengaju = rows[0]
-    if (String(pengaju.atasan_nik || '') !== String(nikLogin)) {
-        throw gagal('Pengajuan ini bukan tanggung jawab Anda sebagai atasan', 403)
-    }
-    return pengaju
-}
-
-/** Validasi hak Manager: pengaju & SEMUA NIK berada di pabrik yang di-manage. */
-async function pastikanManager(conn, cfg, header, dtl, nikLogin) {
-    const [pabrik] = await conn.query('SELECT pab_kode FROM tpabrik WHERE manager = ?', [nikLogin])
-    const dikelola = new Set(pabrik.map((r) => String(r.pab_kode)))
-    if (dikelola.size === 0) {
-        throw gagal('Anda tidak terdaftar sebagai manager unit/pabrik mana pun', 403)
-    }
-
-    const semuaNik = [...new Set([header[cfg.pengaju], ...nikTiket(dtl, cfg)])]
-    const karyawan = await ambilKaryawan(conn, semuaNik)
-    const peta = new Map(karyawan.map((k) => [String(k.nik), k]))
-    const luar = []
-    for (const nik of semuaNik) {
-        const k = peta.get(String(nik))
-        if (!k) throw gagal(`NIK ${nik} tidak ditemukan pada master karyawan`, 400)
-        if (!dikelola.has(String(k.pabrik))) luar.push(`${nik} (${k.pabrik || '-'})`)
-    }
-    if (luar.length > 0) {
-        throw gagal(
-            `Pengajuan memuat karyawan di luar unit yang Anda manage: ${luar.join(', ')}`,
-            403
-        )
-    }
-    return { pabrik: [...dikelola] }
-}
-
-/** Ambil nama pabrik + pengaju + manager unit untuk list/detail. */
-async function infoPengaju(conn, cfg, header) {
+/** Ambil info pengaju + manager akhir pada rantai untuk list/detail. */
+async function infoPengaju(conn, cfg, header, rantaiInfo) {
     const [rows] = await conn.query(
         `SELECT k.kar_Nik AS nik, k.kar_nama AS nama, k.kar_pab_kode AS pabrik,
-                p.pab_nama AS pabrik_nama, k.kar_nik_atasan AS atasan_nik,
-                p.manager AS manager_nik, m.kar_nama AS manager_nama, m.kar_jenkel AS manager_jenkel
+                p.pab_nama AS pabrik_nama, k.kar_nik_atasan AS atasan_nik
          FROM tkaryawan k
          LEFT JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode
-         LEFT JOIN tkaryawan m ON m.kar_Nik = p.manager
          WHERE k.kar_Nik = ?`,
         [header[cfg.pengaju]]
     )
-    return rows[0] || null
+    const dasar = rows[0] || null
+    if (!dasar) return null
+    const mgr = rantaiInfo?.managerAkhir || null
+    return {
+        ...dasar,
+        manager_nik: mgr?.nik || null,
+        manager_nama: mgr?.nama || null,
+        manager_jenkel: mgr?.jenkel ?? null,
+    }
 }
 
-/** Query daftar pengajuan untuk atasan/manager. */
+/** Query daftar pengajuan untuk atasan/manager berbasis giliran (`approver_nik`) & riwayat aksi (`pa_by`). */
 export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sampai, page = 1, perPage = 20 }) {
     const cfg = cfgJenis(jenis)
+    if (!['atasan', 'manager'].includes(peran)) throw gagal('Peran approval tidak valid', 400)
+
     const hal = Math.max(1, parseInt(page, 10) || 1)
     const per = Math.min(100, Math.max(1, parseInt(perPage, 10) || 20))
     const offset = (hal - 1) * per
+    const nikStr = String(nik)
 
     const defaultStatus = peran === 'atasan' ? cfg.statusAwal : cfg.statusSetelahAtasan
     const statusFilter = String(status || '').trim()
     const pakaiStatus = statusFilter && statusFilter !== 'all' ? statusFilter : defaultStatus
-    if (!STATUS_IZIN.includes(pakaiStatus)) throw gagal('Status tidak valid', 400)
-
-    const where = [`h.\`${cfg.status}\` = ?`]
-    const params = [pakaiStatus]
-
-    if (peran === 'atasan') {
-        where.push('k.kar_nik_atasan = ?')
-        params.push(String(nik))
-    } else if (peran === 'manager') {
-        // Manager hanya melihat pengajuan karyawan di pabrik/unitnya yang sudah di-ACC atasan.
-        where.push('p.manager = ?')
-        params.push(String(nik))
-        where.push(`h.\`${cfg.statusAtasan}\` = 1`)
-    } else {
-        throw gagal('Peran approval tidak valid', 400)
+    if (statusFilter !== 'all' && !STATUS_IZIN.includes(pakaiStatus)) {
+        throw gagal('Status tidak valid', 400)
     }
 
-    if (String(status || '').trim() === 'all') {
-        where.shift()
-        params.shift()
+    const modeMenunggu = statusFilter !== 'all' && pakaiStatus === defaultStatus
+    const where = []
+    const params = []
+
+    if (modeMenunggu) {
+        where.push(`h.\`${cfg.status}\` = ?`)
+        where.push(`h.\`${cfg.approverNik}\` = ?`)
+        params.push(pakaiStatus, nikStr)
+    } else {
+        if (statusFilter !== 'all') {
+            where.push(`h.\`${cfg.status}\` = ?`)
+            params.push(pakaiStatus)
+        }
+        where.push(
+            `(h.\`${cfg.approverNik}\` = ?
+              OR EXISTS (SELECT 1 FROM tpengajuan_approval ap
+                         WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\` AND ap.pa_by = ?))`
+        )
+        params.push(nikStr, cfg.key, nikStr)
     }
 
     const tglDari = /^\d{4}-\d{2}-\d{2}$/.test(String(dari || '')) ? String(dari) : ''
@@ -193,13 +169,11 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
     const joinPengaju = `INNER JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
         LEFT JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode`
 
-    // Rentang tanggal untuk daftar: izin memakai kolom header, lembur diambil
-    // dari detail karena satu tiket bisa memuat beberapa tanggal.
     const tanggalSelect =
         cfg.key === 'ijin'
             ? 'h.`pj_ij_tanggal` AS tanggal_mulai, h.`pj_ij_tanggal2` AS tanggal_akhir'
-            : `(SELECT MIN(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`pl_tiket\` = h.\`${cfg.tiket}\`) AS tanggal_mulai,
-               (SELECT MAX(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`pl_tiket\` = h.\`${cfg.tiket}\`) AS tanggal_akhir`
+            : `(SELECT MIN(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_mulai,
+               (SELECT MAX(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_akhir`
 
     const [cnt] = await conn.query(
         `SELECT COUNT(*) AS c FROM \`${cfg.header}\` h ${joinPengaju} WHERE ${where.join(' AND ')}`,
@@ -212,14 +186,14 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
                     ? '(SELECT tj.ji_keterangan FROM tjenisijin tj WHERE tj.ji_id = h.pj_ji_id)'
                     : 'h.pl_jenis_kerja'} AS jenis_nama,
                 k.kar_nama AS pengaju_nama, k.kar_pab_kode AS pengaju_pabrik,
-                p.pab_nama AS pengaju_pabrik_nama, p.manager AS pengaju_manager_nik,
-                (SELECT COUNT(*) FROM \`${cfg.dtl}\` d WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS jumlah_karyawan,
+                p.pab_nama AS pengaju_pabrik_nama,
+                (SELECT COUNT(DISTINCT d.\`${cfg.nik}\`) FROM \`${cfg.dtl}\` d WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS jumlah_karyawan,
                 (SELECT COUNT(*) FROM tpengajuan_approval a
                   WHERE a.pa_jenis = ? AND a.pa_tiket = h.\`${cfg.tiket}\`
-                    AND a.pa_tahap = ? AND a.pa_status = 1) AS jumlah_disetujui,
+                    AND a.pa_by = ? AND a.pa_status = 1) AS jumlah_disetujui,
                 (SELECT COUNT(*) FROM tpengajuan_approval a
                   WHERE a.pa_jenis = ? AND a.pa_tiket = h.\`${cfg.tiket}\`
-                    AND a.pa_tahap = ? AND a.pa_status = 2) AS jumlah_ditolak,
+                    AND a.pa_by = ? AND a.pa_status = 2) AS jumlah_ditolak,
                 ${cfg.key === 'lembur'
                     ? `EXISTS(SELECT 1 FROM tpengajuan_lembur_dtl d
                         WHERE d.pl_tiket = h.pl_tiket AND d.pl_panggilan = 1)`
@@ -228,14 +202,13 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
          WHERE ${where.join(' AND ')}
          ORDER BY h.\`${cfg.tanggalBuat}\` DESC
          LIMIT ? OFFSET ?`,
-        [cfg.key, peran, cfg.key, peran, ...params, per, offset]
+        [cfg.key, nikStr, cfg.key, nikStr, ...params, per, offset]
     )
 
     for (const r of rows) {
         r[`${cfg.status}_label`] = STATUS_LABEL[r[cfg.status]] || r[cfg.status]
         r.ada_panggilan = cfg.key === 'lembur' ? Boolean(r.ada_panggilan) : false
-        r.atasan_sekaligus_manager =
-            peran === 'atasan' && String(r.pengaju_manager_nik || '').trim() === String(nik)
+        r.approver_level = Number(r[cfg.approverLevel] || 1)
     }
 
     return {
@@ -249,39 +222,37 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
     }
 }
 
-/** Detail pengajuan + daftar karyawan + jejak approval. */
+/** Detail pengajuan + daftar karyawan + jejak approval + penerima berikutnya. */
 export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
     const cfg = cfgJenis(jenis)
+    if (!['atasan', 'manager', 'hrd'].includes(peran)) throw gagal('Peran approval tidak valid', 400)
+
     const header = await ambilHeader(conn, cfg, tiket)
     const dtl = await ambilDtl(conn, cfg, tiket)
+    const dtlNiks = nikTiket(dtl, cfg)
+    const rantaiInfo = await telusuriRantaiTiket(conn, header[cfg.pengaju], dtlNiks)
+    const approvalRaw = await ambilApproval(conn, cfg.key, tiket)
 
-    if (peran === 'atasan') {
-        await pastikanAtasan(conn, cfg, header, nik)
-    } else if (peran === 'manager') {
-        await pastikanManager(conn, cfg, header, dtl, nik)
-        if (Number(header[cfg.statusAtasan]) !== 1) {
-            throw gagal('Pengajuan ini belum disetujui atasan', 403)
-        }
-    } else if (peran !== 'hrd') {
-        throw gagal('Peran approval tidak valid', 400)
+    const nikStr = String(nik || '')
+    const adalahApproverSaatIni = String(header[cfg.approverNik] || '') === nikStr
+    const pernahMemproses = approvalRaw.some((a) => String(a.pa_by || '') === nikStr)
+    const diRantai = rantaiInfo.rantai.some((n) => String(n.nik) === nikStr)
+
+    if (peran !== 'hrd' && !adalahApproverSaatIni && !pernahMemproses && !diRantai) {
+        throw gagal('Pengajuan ini bukan tanggung jawab Anda', 403)
     }
-    const pengaju = await infoPengaju(conn, cfg, header)
 
+    const pengaju = await infoPengaju(conn, cfg, header, rantaiInfo)
     const karyawan = await ambilKaryawan(conn, nikTiket(dtl, cfg))
     const peta = new Map(karyawan.map((k) => [String(k.nik), k]))
 
-    /**
-     * Lembur: detail berisi satu baris per NIK per tanggal (PK gabungan), jadi
-     * daftar karyawan harus digabung per NIK dan rincian tanggal/jam dikirim
-     * terpisah agar UI bisa menampilkannya tanpa duplikasi checkbox.
-     */
     let daftarKaryawan
     if (jenis === 'lembur') {
         const petaRincian = new Map()
         for (const d of dtl) {
-            const nik = String(d[cfg.nik])
-            if (!petaRincian.has(nik)) petaRincian.set(nik, [])
-            petaRincian.get(nik).push({
+            const kNik = String(d[cfg.nik])
+            if (!petaRincian.has(kNik)) petaRincian.set(kNik, [])
+            petaRincian.get(kNik).push({
                 tanggal: d.pl_tanggal || null,
                 jam_mulai: d.pl_jammulai || null,
                 jam_akhir: d.pl_jamakhir || null,
@@ -290,10 +261,10 @@ export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
                 nomor_dokumen: d.pl_lem_nomor || null,
             })
         }
-        daftarKaryawan = [...petaRincian.entries()].map(([nik, rincian]) => {
-            const k = peta.get(nik) || {}
+        daftarKaryawan = [...petaRincian.entries()].map(([kNik, rincian]) => {
+            const k = peta.get(kNik) || {}
             return {
-                nik,
+                nik: kNik,
                 nama: k.nama || null,
                 pabrik: k.pabrik || null,
                 departemen: k.departemen || null,
@@ -316,8 +287,6 @@ export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
                 nomor_dokumen: d[cfg.nomorDtl] || null,
                 rincian: [
                     {
-                        // Tabel detail izin tidak menyimpan tanggal/jam; nilainya
-                        // ada di header pengajuan.
                         tanggal: header[cfg.tanggal] || null,
                         jam_mulai: cfg.jam ? header[cfg.jam] : null,
                         jam_akhir: cfg.jam2 ? header[cfg.jam2] : null,
@@ -338,47 +307,75 @@ export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
         jenisNama = header.pl_jenis_kerja || null
     }
 
-    // Lampiran hanya tersedia untuk izin (tabel tpengajuan_ijin_lampiran).
-    // Disertakan agar halaman approval dapat menampilkan bukti (mis. surat dokter).
     let lampiran = null
+    let lampiranList = []
     if (jenis === 'ijin') {
         const [lamp] = await conn.query(
-            `SELECT lamp_id AS id, lamp_nama AS nama, lamp_mime AS mime, lamp_ukuran AS ukuran
-             FROM tpengajuan_ijin_lampiran
-             WHERE pj_tiket = ?
-             ORDER BY lamp_id LIMIT 1`,
+            `SELECT l.lamp_id AS id, l.lamp_nama AS nama, l.lamp_mime AS mime, l.lamp_ukuran AS ukuran
+             FROM tpengajuan_ijin_lampiran_link lk
+             INNER JOIN tpengajuan_ijin_lampiran l ON l.lamp_id = lk.lamp_id
+             WHERE lk.pj_tiket = ?
+             ORDER BY l.lamp_id`,
             [tiket]
         )
-        if (lamp[0]) {
-            lampiran = {
-                ...lamp[0],
-                url: `/pengajuan/ijin/lampiran/${lamp[0].id}`,
-            }
-        }
+        lampiranList = lamp.map((x) => ({
+            ...x,
+            url: `/pengajuan/ijin/lampiran/${x.id}`,
+        }))
+        lampiran = lampiranList[0] || null
     }
+
+    const statusWajib = peran === 'hrd' ? null : statusTahap(cfg, peran)
+    const bisaProses = Boolean(statusWajib && adalahApproverSaatIni && String(header[cfg.status]) === statusWajib)
+    const levelAktif = Math.max(1, Number(header[cfg.approverLevel] || 1))
+    const tahapAktif = bisaProses
+        ? (peran === 'manager' ? 'manager' : `atasan_${levelAktif}`)
+        : (approvalRaw.find((a) => String(a.pa_by || '') === nikStr)?.pa_tahap || peran)
+
+    const hindari = new Set([...dtlNiks, nikStr, ...approvalRaw.map((a) => String(a.pa_by || '')).filter(Boolean)])
+    const nextInfo =
+        peran === 'atasan'
+            ? await cariAtasanBerikutnya(conn, nikStr, hindari)
+            : { node: null, terputus: false, alasan: null }
+
+    const approval = approvalRaw.map((a) => ({
+        ...a,
+        pa_tahap_label: labelTahapDinamis(a.pa_tahap, rantaiInfo.rantai),
+    }))
 
     return {
         ...header,
         jenis_nama: jenisNama,
         status_label: STATUS_LABEL[header[cfg.status]] || header[cfg.status],
+        bisa_proses: bisaProses,
+        tahap_aktif: tahapAktif,
+        tahap_aktif_label: labelTahapDinamis(tahapAktif, rantaiInfo.rantai),
+        approver_level: levelAktif,
+        next_approver: nextInfo.node || null,
+        next_terputus: Boolean(nextInfo.terputus),
+        next_terputus_alasan: nextInfo.alasan || null,
+        rantai_terputus: rantaiInfo.terputus,
+        peringatan_atasan: rantaiInfo.terputusAlasan,
+        rantai: rantaiInfo.rantai,
         pengaju,
         daftar_karyawan: daftarKaryawan,
-        approval: await ambilApproval(conn, cfg.key, tiket),
+        approval,
         lampiran,
+        lampiran_list: lampiranList,
     }
 }
 
-/** Ringkasan jumlah menunggu untuk atasan/manager. */
+/** Ringkasan jumlah menunggu untuk atasan/manager berbasis `approver_nik`. */
 export async function ringkasanApproval(conn, { peran, nik }) {
     const hasil = { atasan: { ijin: 0, lembur: 0, total: 0 }, manager: { ijin: 0, lembur: 0, total: 0 } }
+    const nikStr = String(nik)
     if (peran === 'atasan' || !peran) {
         for (const key of ['ijin', 'lembur']) {
             const cfg = JENIS[key]
             const [r] = await conn.query(
-                `SELECT COUNT(*) AS c FROM \`${cfg.header}\` h
-                 INNER JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
-                 WHERE h.\`${cfg.status}\` = ? AND k.kar_nik_atasan = ?`,
-                [cfg.statusAwal, String(nik)]
+                `SELECT COUNT(*) AS c FROM \`${cfg.header}\`
+                 WHERE \`${cfg.status}\` = ? AND \`${cfg.approverNik}\` = ?`,
+                [cfg.statusAwal, nikStr]
             )
             hasil.atasan[key] = Number(r[0].c)
         }
@@ -388,11 +385,9 @@ export async function ringkasanApproval(conn, { peran, nik }) {
         for (const key of ['ijin', 'lembur']) {
             const cfg = JENIS[key]
             const [r] = await conn.query(
-                `SELECT COUNT(*) AS c FROM \`${cfg.header}\` h
-                 INNER JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
-                 INNER JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode
-                 WHERE h.\`${cfg.status}\` = ? AND p.manager = ?`,
-                [cfg.statusSetelahAtasan, String(nik)]
+                `SELECT COUNT(*) AS c FROM \`${cfg.header}\`
+                 WHERE \`${cfg.status}\` = ? AND \`${cfg.approverNik}\` = ?`,
+                [cfg.statusSetelahAtasan, nikStr]
             )
             hasil.manager[key] = Number(r[0].c)
         }
@@ -402,15 +397,11 @@ export async function ringkasanApproval(conn, { peran, nik }) {
 }
 
 /**
- * Proses keputusan Atasan/Manager. WAJIB dipanggil di dalam transaksi.
- *
- * @param conn koneksi dalam transaksi
- * @param {object} opsi { peran, jenis, tiket, nik, aksi, alasan, catatan, niks }
+ * Proses keputusan Atasan (tingkat 1..N) atau Manager. WAJIB dipanggil di dalam transaksi.
  */
 export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, alasan, catatan, niks }) {
     const cfg = cfgJenis(jenis)
-    const tahap = peran
-    if (!['atasan', 'manager'].includes(tahap)) throw gagal('Peran approval tidak valid', 400)
+    if (!['atasan', 'manager'].includes(peran)) throw gagal('Peran approval tidak valid', 400)
 
     const aksiNorm = normalisasiAksi(aksi)
     if (!aksiNorm) throw gagal("Aksi harus 'setuju' atau 'tolak'", 400)
@@ -424,24 +415,51 @@ export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, al
     }
 
     const header = await ambilHeader(conn, cfg, tiket, true)
-    const statusWajib = statusTahap(cfg, tahap)
+    const statusWajib = statusTahap(cfg, peran)
     if (String(header[cfg.status]) !== statusWajib) {
         throw gagal(
-            `Pengajuan berstatus '${header[cfg.status]}' — tidak bisa diproses pada tahap ${tahap}. ` +
+            `Pengajuan berstatus '${header[cfg.status]}' — tidak bisa diproses pada tahap ${peran}. ` +
                 `Status yang diharapkan: '${statusWajib}'.`,
             409
         )
+    }
+
+    const nikStr = String(nik || '').trim()
+    if (String(header[cfg.approverNik] || '') !== nikStr) {
+        throw gagal('Pengajuan ini bukan giliran Anda untuk memproses', 403)
     }
 
     const dtl = await ambilDtl(conn, cfg, tiket, true)
     if (dtl.length === 0) throw gagal('Pengajuan tidak memiliki daftar karyawan', 400)
     const semuaNik = nikTiket(dtl, cfg)
 
-    if (tahap === 'atasan') await pastikanAtasan(conn, cfg, header, nik)
-    else await pastikanManager(conn, cfg, header, dtl, nik)
+    const levelAktif = Math.max(1, Number(header[cfg.approverLevel] || 1))
+    const tahapSimpan = peran === 'manager' ? 'manager' : `atasan_${levelAktif}`
+    const tahapCocok = tahapSimpan === 'atasan_1' ? ['atasan_1', 'atasan'] : [tahapSimpan]
 
-    // Pilih karyawan: default semua NIK pada tiket.
-    let dipilih = semuaNik
+    // NIK yang sudah ditolak pada jenjang sebelumnya tidak ikut diproses lagi.
+    const [tolakSebelum] = await conn.query(
+        `SELECT pa_nik FROM tpengajuan_approval
+         WHERE pa_jenis = ? AND pa_tiket = ?
+           AND pa_tahap NOT IN (${inClause(tahapCocok)}) AND pa_tahap <> 'hrd'
+           AND pa_status = 2`,
+        [cfg.key, tiket, ...tahapCocok]
+    )
+    const ditolakSebelumnya = new Set(tolakSebelum.map((r) => String(r.pa_nik)))
+    const nikAktif = semuaNik.filter((n) => !ditolakSebelumnya.has(n))
+    if (nikAktif.length === 0) {
+        throw gagal(`Tidak ada karyawan aktif yang dapat diproses pada tahap ${tahapSimpan}`, 409)
+    }
+
+    const [sudah] = await conn.query(
+        `SELECT pa_nik, pa_status FROM tpengajuan_approval
+         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap IN (${inClause(tahapCocok)})
+         FOR UPDATE`,
+        [cfg.key, tiket, ...tahapCocok]
+    )
+    const petaSudah = new Map(sudah.map((r) => [String(r.pa_nik), Number(r.pa_status)]))
+
+    let dipilih
     if (Array.isArray(niks) && niks.length > 0) {
         dipilih = [...new Set(niks.map((n) => String(n || '').trim()).filter(Boolean))]
         if (dipilih.length === 0) throw gagal('Daftar NIK yang dipilih kosong', 400)
@@ -449,21 +467,25 @@ export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, al
         if (bukan.length > 0) {
             throw gagal(`NIK tidak ada pada pengajuan ini: ${bukan.join(', ')}`, 400)
         }
+        const sudahDitolakSebelum = dipilih.filter((n) => ditolakSebelumnya.has(n))
+        if (sudahDitolakSebelum.length > 0) {
+            throw gagal(
+                `NIK ${sudahDitolakSebelum.join(', ')} sudah ditolak pada tahap sebelumnya`,
+                409
+            )
+        }
+    } else {
+        dipilih = nikAktif.filter((n) => !petaSudah.has(n))
+        if (dipilih.length === 0) {
+            throw gagal(`Semua karyawan pada tahap ${tahapSimpan} sudah diputuskan`, 409)
+        }
     }
 
-    // Cek keputusan yang sudah ada untuk tahap ini.
-    const [sudah] = await conn.query(
-        `SELECT pa_nik, pa_status FROM tpengajuan_approval
-         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap = ? AND pa_nik IN (${inClause(dipilih)})
-         FOR UPDATE`,
-        [cfg.key, tiket, tahap, ...dipilih]
-    )
-    const petaSudah = new Map(sudah.map((r) => [String(r.pa_nik), Number(r.pa_status)]))
     const statusBaru = aksiNorm === 'setuju' ? 1 : 2
     for (const n of dipilih) {
         const s = petaSudah.get(String(n))
         if (s && s !== statusBaru) {
-            throw gagal(`NIK ${n} sudah diputuskan dengan hasil berbeda pada tahap ${tahap}`, 409)
+            throw gagal(`NIK ${n} sudah diputuskan dengan hasil berbeda pada tahap ${tahapSimpan}`, 409)
         }
     }
 
@@ -472,7 +494,6 @@ export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, al
             ? catatanPenolakan(alasanNorm, catatan)
             : potong(catatan, 200)
 
-    // Simpan/ubah keputusan per NIK (idempoten untuk keputusan yang sama).
     for (const n of dipilih) {
         await conn.query(
             `INSERT INTO tpengajuan_approval
@@ -488,125 +509,107 @@ export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, al
                 cfg.key,
                 tiket,
                 n,
-                tahap,
+                tahapSimpan,
                 statusBaru,
                 aksiNorm === 'tolak' ? alasanNorm.label : null,
                 potong(catatan, 200) || null,
-                potong(nik, 30),
+                potong(nikStr, 30),
             ]
         )
     }
 
-    const kolom = kolomTahap(cfg, tahap)
-    let statusHeader = header[cfg.status]
-    let lengkap = false
+    const [semuaKeputusanTahap] = await conn.query(
+        `SELECT pa_nik, pa_status FROM tpengajuan_approval
+         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap IN (${inClause(tahapCocok)})`,
+        [cfg.key, tiket, ...tahapCocok]
+    )
+    const petaAkhir = new Map(semuaKeputusanTahap.map((r) => [String(r.pa_nik), Number(r.pa_status)]))
+    let setuju = 0
+    let tolak = 0
+    let sisa = 0
+    for (const n of nikAktif) {
+        const st = petaAkhir.get(n)
+        if (st === 1) setuju++
+        else if (st === 2) tolak++
+        else sisa++
+    }
 
-    if (aksiNorm === 'tolak') {
+    const total = nikAktif.length
+    const lengkap = total > 0 && sisa === 0
+    let statusHeader = header[cfg.status]
+    let nextApprover = null
+    let rantaiTerputus = false
+    let terputusAlasan = null
+
+    if (!lengkap) {
+        // Keputusan parsial sudah tersimpan di tpengajuan_approval; header tetap pada approver saat ini.
+    } else if (setuju === 0) {
         statusHeader = 'ditolak'
         await conn.query(
             `UPDATE \`${cfg.header}\`
-             SET \`${cfg.status}\` = ?, \`${kolom.status}\` = 2,
-                 \`${kolom.by}\` = ?, \`${kolom.tgl}\` = NOW(), \`${kolom.catatan}\` = ?
+             SET \`${cfg.status}\` = ?, \`${cfg.approverNik}\` = NULL
              WHERE \`${cfg.tiket}\` = ?`,
-            [statusHeader, potong(nik, 20), catatanSimpan, tiket]
+            [statusHeader, tiket]
+        )
+    } else if (peran === 'manager') {
+        statusHeader = cfg.statusSetelahManager
+        await conn.query(
+            `UPDATE \`${cfg.header}\`
+             SET \`${cfg.status}\` = ?, \`${cfg.approverNik}\` = NULL
+             WHERE \`${cfg.tiket}\` = ?`,
+            [statusHeader, tiket]
         )
     } else {
-        const [hitung] = await conn.query(
-            `SELECT
-                (SELECT COUNT(*) FROM \`${cfg.dtl}\` WHERE \`${cfg.tiket}\` = ?) AS total,
-                (SELECT COUNT(*) FROM tpengajuan_approval
-                  WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap = ? AND pa_status = 1) AS setuju`,
-            [tiket, cfg.key, tiket, tahap]
+        const [prevBys] = await conn.query(
+            `SELECT DISTINCT pa_by FROM tpengajuan_approval WHERE pa_jenis = ? AND pa_tiket = ?`,
+            [cfg.key, tiket]
         )
-        const total = Number(hitung[0].total)
-        const setuju = Number(hitung[0].setuju)
-        lengkap = total > 0 && setuju >= total
+        const hindari = new Set([
+            ...semuaNik,
+            nikStr,
+            ...prevBys.map((r) => String(r.pa_by || '')).filter(Boolean),
+        ])
+        const next = await cariAtasanBerikutnya(conn, nikStr, hindari)
 
-        if (lengkap) {
-            let jugaManager = false
-            if (tahap === 'atasan') {
-                try {
-                    await pastikanManager(conn, cfg, header, dtl, nik)
-                    jugaManager = true
-                } catch {
-                    jugaManager = false
-                }
-            }
-
-            if (jugaManager) {
-                const kolomMgr = kolomTahap(cfg, 'manager')
-                const catatanMgr = catatanSimpan || 'Disetujui otomatis (Atasan sekaligus Manager)'
-                for (const n of [...new Set(semuaNik)]) {
-                    await conn.query(
-                        `INSERT INTO tpengajuan_approval
-                            (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
-                         VALUES (?, ?, ?, 'manager', 1, NULL, ?, ?)
-                         ON DUPLICATE KEY UPDATE
-                            pa_status = VALUES(pa_status),
-                            pa_catatan = VALUES(pa_catatan),
-                            pa_by = VALUES(pa_by),
-                            pa_pada = CURRENT_TIMESTAMP`,
-                        [cfg.key, tiket, n, potong(catatanMgr, 200), potong(nik, 30)]
-                    )
-                }
-                statusHeader = cfg.statusSetelahManager
-                await conn.query(
-                    `UPDATE \`${cfg.header}\`
-                     SET \`${cfg.status}\` = ?,
-                         \`${kolom.status}\` = 1, \`${kolom.by}\` = ?, \`${kolom.tgl}\` = NOW(), \`${kolom.catatan}\` = ?,
-                         \`${kolomMgr.status}\` = 1, \`${kolomMgr.by}\` = ?, \`${kolomMgr.tgl}\` = NOW(), \`${kolomMgr.catatan}\` = ?
-                     WHERE \`${cfg.tiket}\` = ?`,
-                    [
-                        statusHeader,
-                        potong(nik, 20), catatanSimpan || null,
-                        potong(nik, 20), potong(catatanMgr, 200),
-                        tiket,
-                    ]
-                )
-            } else {
-                statusHeader = tahap === 'atasan' ? cfg.statusSetelahAtasan : cfg.statusSetelahManager
-                await conn.query(
-                    `UPDATE \`${cfg.header}\`
-                     SET \`${cfg.status}\` = ?, \`${kolom.status}\` = 1,
-                         \`${kolom.by}\` = ?, \`${kolom.tgl}\` = NOW(), \`${kolom.catatan}\` = ?
-                     WHERE \`${cfg.tiket}\` = ?`,
-                    [statusHeader, potong(nik, 20), catatanSimpan || null, tiket]
-                )
-            }
-        } else {
-            // Sebagian disetujui: status header tetap di tahap ini.
+        if (next.node) {
+            nextApprover = next.node
+            statusHeader = next.node.is_manager ? cfg.statusSetelahAtasan : cfg.statusAwal
             await conn.query(
                 `UPDATE \`${cfg.header}\`
-                 SET \`${kolom.by}\` = ?, \`${kolom.tgl}\` = NOW(), \`${kolom.catatan}\` = ?
+                 SET \`${cfg.status}\` = ?, \`${cfg.approverNik}\` = ?, \`${cfg.approverLevel}\` = ?
                  WHERE \`${cfg.tiket}\` = ?`,
-                [potong(nik, 20), catatanSimpan || `Disetujui sebagian (${setuju}/${total})`, tiket]
+                [statusHeader, next.node.nik, levelAktif + 1, tiket]
             )
-        }
-
-        return {
-            jenis: cfg.key,
-            tiket,
-            tahap,
-            aksi: aksiNorm,
-            status: statusHeader,
-            status_label: STATUS_LABEL[statusHeader] || statusHeader,
-            lengkap,
-            total_nik: total,
-            disetujui: setuju,
-            diproses: dipilih,
-            catatan: catatanSimpan || null,
+        } else {
+            // Rantai terputus sebelum mencapai Manager: berhenti menunggu HRD mengatur atasan.
+            rantaiTerputus = true
+            terputusAlasan = next.alasan || 'Atasan tingkat berikutnya belum diatur/tidak aktif (hubungi HRD)'
+            statusHeader = cfg.statusAwal
+            await conn.query(
+                `UPDATE \`${cfg.header}\`
+                 SET \`${cfg.status}\` = ?, \`${cfg.approverNik}\` = NULL, \`${cfg.approverLevel}\` = ?
+                 WHERE \`${cfg.tiket}\` = ?`,
+                [statusHeader, levelAktif + 1, tiket]
+            )
         }
     }
 
     return {
         jenis: cfg.key,
         tiket,
-        tahap,
+        tahap: tahapSimpan,
         aksi: aksiNorm,
         status: statusHeader,
         status_label: STATUS_LABEL[statusHeader] || statusHeader,
-        lengkap: false,
+        lengkap,
+        total_nik: total,
+        disetujui: setuju,
+        ditolak: tolak,
+        sisa,
         diproses: dipilih,
+        next_approver: nextApprover,
+        rantai_terputus: rantaiTerputus,
+        terputus_alasan: terputusAlasan,
         alasan: alasanNorm ? alasanNorm.label : null,
         catatan: catatanSimpan || null,
     }

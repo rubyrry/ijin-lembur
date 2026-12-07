@@ -33,6 +33,15 @@
         <div class="meta" v-if="n.untuk === 'peserta'">
           Anda terdaftar pada pengajuan ini (bukan pengaju).
         </div>
+        <div class="meta" v-else-if="n.untuk === 'atasan'">
+          Pengajuan dari anggota tim Anda ({{ formatNama(n.pengaju_nama) || n.pengaju_nik }}).
+        </div>
+        <div class="meta" v-else-if="n.untuk === 'manager'">
+          Pengajuan di unit Anda ({{ formatNama(n.pengaju_nama) || n.pengaju_nik }}).
+        </div>
+        <div class="meta" v-else-if="n.untuk === 'atasan_manager'">
+          Pengajuan dari anggota tim / unit Anda ({{ formatNama(n.pengaju_nama) || n.pengaju_nik }}).
+        </div>
         <div class="meta" v-if="n.nomor_dokumen">Dokumen: {{ n.nomor_dokumen }}</div>
         <div class="meta waktu">
           {{ waktu(n.pada) }}
@@ -100,7 +109,11 @@ function formatPesan(n: any) {
   if (n.kategori === "keputusan") {
     const oleh = formatDaftarOleh(n.oleh) || "HRD";
     const setuju = n.status === "disetujui";
-    let teks = setuju ? `Disetujui oleh ${oleh}.` : `Ditolak oleh ${oleh}.`;
+    let teks = n.langsung_hrd
+      ? `${setuju ? "Disetujui" : "Ditolak"} langsung oleh ${oleh}${n.tanpa_tahap ? ` (tanpa melalui ${n.tanpa_tahap})` : ""}.`
+      : setuju
+        ? `Disetujui oleh ${oleh}.`
+        : `Ditolak oleh ${oleh}.`;
     const alasan = bersihAlasan(n.alasan);
     const catatan = bersihAlasan(n.catatan);
     if (!setuju) {
@@ -113,11 +126,21 @@ function formatPesan(n: any) {
     }
     return teks;
   }
+  if (n.kategori === "verifikasi_hrd") {
+    const oleh = formatDaftarOleh(n.oleh) || "HRD";
+    const ringkasan = String(n.ringkasan || "")
+      .trim()
+      .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3/$2/$1");
+    return ringkasan
+      ? `Diperbarui oleh ${oleh}. ${ringkasan}`
+      : `Data pengajuan diverifikasi/diperbarui oleh ${oleh}.`;
+  }
   return String(n.pesan || "").replace(/Alasan:\s*[12]\.\s*/gi, "Alasan: ");
 }
 
 function badgeKelas(n: any) {
   if (n.kategori === "pending") return "badge-menunggu";
+  if (n.kategori === "verifikasi_hrd" || n.status === "diubah_hrd") return "badge-info";
   if (n.status === "disetujui") return "badge-diterima";
   if (n.status === "ditolak") return "badge-ditolak";
   return "badge-menunggu";

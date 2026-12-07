@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken'
 import bcrypt from 'bcryptjs'
 import pool from '../config/database.js'
 import { success, error } from '../helpers/response.js'
+import { daftarBawahanRantai, isJabatanManager, telusuriRantaiAtasan } from '../helpers/rantaiAtasan.js'
 
 /**
  * Autentikasi aplikasi mobile izin & lembur.
@@ -9,61 +10,172 @@ import { success, error } from '../helpers/response.js'
  * Login: NIK (tkaryawan.kar_Nik) + password_mobile (hash bcrypt).
  * Password awal = tahun lahir (di-seed oleh scripts/seed-password-mobile.mjs).
  *
- * Pemetaan role (dari struktur organisasi HRIS):
+ * Pemetaan role (murni berbasis rantai `kar_nik_atasan` & jabatan):
  *   karyawan : semua karyawan aktif.
- *   atasan   : NIK yang menjadi kar_nik_atasan bagi karyawan lain.
- *   manager  : NIK yang tercatat pada tpabrik.manager (acuan unit/bagian).
+ *   atasan   : NIK non-Manager yang menjadi `kar_nik_atasan` karyawan aktif (atau punya antrean approval).
+ *   manager  : NIK berjabatan MANAGER/DIREKTUR yang menjadi atasan karyawan aktif (atau punya antrean approval).
  *   (HRD tidak login di aplikasi ini — approval HRD dilakukan di HRIS.)
- * Satu orang boleh memegang lebih dari satu role (mis. atasan sekaligus manager).
  */
 
 /** Susun daftar role seorang karyawan aktif. */
 export async function resolveRoles(nik, conn = pool) {
+    const nikStr = String(nik || '').trim()
     const roles = new Set(['karyawan'])
 
-    const [atasan] = await conn.query(
-        'SELECT 1 FROM tkaryawan WHERE kar_nik_atasan = ? AND kar_status_aktif = 1 LIMIT 1',
-        [nik]
-    )
-    if (atasan.length) roles.add('atasan')
+    const [[userRow], [subRows], [pendingIjin], [pendingLembur]] = await Promise.all([
+        conn.query(
+            `SELECT k.kar_jab_kode AS jab_kode, j.jab_nama AS jab_nama
+             FROM tkaryawan k
+             LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
+             WHERE k.kar_Nik = ? LIMIT 1`,
+            [nikStr]
+        ),
+        conn.query(
+            'SELECT 1 FROM tkaryawan WHERE kar_nik_atasan = ? AND kar_status_aktif = 1 LIMIT 1',
+            [nikStr]
+        ),
+        conn.query(
+            `SELECT 1 FROM tpengajuan_ijin
+             WHERE pj_approver_nik = ? AND pj_status IN ('menunggu_atasan', 'menunggu_manager')
+             LIMIT 1`,
+            [nikStr]
+        ),
+        conn.query(
+            `SELECT 1 FROM tpengajuan_lembur
+             WHERE pl_approver_nik = ? AND pl_status IN ('menunggu_atasan', 'menunggu_manager')
+             LIMIT 1`,
+            [nikStr]
+        ),
+    ])
 
-    const [manager] = await conn.query(
-        'SELECT 1 FROM tpabrik WHERE manager = ? LIMIT 1',
-        [nik]
-    )
-    if (manager.length) roles.add('manager')
+    const punyaBawahan =
+        subRows.length > 0 || pendingIjin.length > 0 || pendingLembur.length > 0
+    if (punyaBawahan) {
+        if (isJabatanManager(userRow[0])) roles.add('manager')
+        else roles.add('atasan')
+    }
 
     return [...roles]
 }
 
-/** Profil dasar karyawan untuk token & respons. */
+/** Profil dasar karyawan + informasi rantai atasan untuk token & respons. */
 async function profilKaryawan(nik, conn = pool) {
     const [rows] = await conn.query(
         `SELECT k.kar_Nik AS nik, k.kar_nama AS nama, k.kar_pab_kode AS pabrik,
                 k.kar_dep_kode AS departemen, d.dep_nama AS departemen_nama,
                 k.kar_jab_kode AS jabatan, j.jab_nama AS jabatan_nama,
                 k.kar_bagian AS bagian, k.kar_status_aktif AS aktif,
-                k.kar_nik_atasan AS atasan_nik, a.kar_nama AS atasan_nama, a.kar_notelp AS atasan_telp, a.kar_jenkel AS atasan_jenkel,
+                k.kar_nik_atasan AS atasan_nik, a.kar_nama AS atasan_nama,
+                a.kar_notelp AS atasan_telp, a.kar_jenkel AS atasan_jenkel,
+                a.kar_status_aktif AS atasan_aktif, ja.jab_nama AS atasan_jabatan,
                 p.pab_nama AS pabrik_nama,
-                p.manager AS manager_nik, m.kar_nama AS manager_nama, m.kar_notelp AS manager_telp, m.kar_jenkel AS manager_jenkel
+                YEAR(k.kar_tgllahir) AS tahun_lahir,
+                k.password_mobile AS _pwd_hash
          FROM tkaryawan k
          LEFT JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode
          LEFT JOIN tdepartemen d ON d.dep_kode = k.kar_dep_kode
          LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
          LEFT JOIN tkaryawan a ON a.kar_Nik = k.kar_nik_atasan
-         LEFT JOIN tkaryawan m ON m.kar_Nik = p.manager
+         LEFT JOIN tjabatan ja ON ja.jab_kode = a.kar_jab_kode
          WHERE k.kar_Nik = ?`,
         [nik]
     )
-    return rows[0] || null
+    const row = rows[0]
+    if (!row) return null
+
+    const [info, [subLangsung], semuaBawahan] = await Promise.all([
+        telusuriRantaiAtasan(conn, nik),
+        conn.query(
+            'SELECT COUNT(*) AS c FROM tkaryawan WHERE kar_nik_atasan = ? AND kar_status_aktif = 1',
+            [nik]
+        ),
+        daftarBawahanRantai(conn, nik),
+    ])
+    const bawahanLangsung = Number(subLangsung[0]?.c || 0)
+    const totalBawahan = Math.max(bawahanLangsung, semuaBawahan.length)
+    const mgr = info.managerAkhir
+    const atasanAktif = info.rantai[0] || null
+    const awal = passwordAwalDariTahun(row.tahun_lahir)
+    const masihPasswordAwal = row._pwd_hash
+        ? await bcrypt.compare(awal, row._pwd_hash)
+        : true
+    const { _pwd_hash, tahun_lahir, ...rowBersih } = row
+
+    return {
+        ...rowBersih,
+        masih_password_awal: masihPasswordAwal,
+        bawahan_langsung: bawahanLangsung,
+        total_bawahan: totalBawahan,
+        atasan_nik: atasanAktif?.nik || row.atasan_nik || null,
+        atasan_nama: atasanAktif?.nama || row.atasan_nama || null,
+        atasan_jabatan: atasanAktif?.jab_nama || row.atasan_jabatan || null,
+        atasan_telp: atasanAktif?.telp || row.atasan_telp || null,
+        atasan_jenkel: atasanAktif?.jenkel ?? row.atasan_jenkel ?? null,
+        atasan_aktif: Boolean(atasanAktif),
+        manager_nik: mgr?.nik || null,
+        manager_nama: mgr?.nama || null,
+        manager_telp: mgr?.telp || null,
+        manager_jenkel: mgr?.jenkel ?? null,
+        langsung_hrd: info.langsungHrd,
+        rantai_atasan: info.rantai.map((n) => ({
+            level: n.level,
+            tahap: n.tahap,
+            nik: n.nik,
+            nama: n.nama,
+            jabatan: n.jab_nama,
+            is_manager: n.is_manager,
+        })),
+        atasan_bermasalah: !info.langsungHrd && info.rantai.length === 0,
+        rantai_terputus: info.terputus,
+        peringatan_atasan: info.terputus ? info.terputusAlasan : null,
+    }
+}
+
+function formatUserProfil(profil, roles) {
+    return {
+        nik: profil.nik,
+        nama: profil.nama,
+        pabrik: profil.pabrik,
+        pabrik_nama: profil.pabrik_nama,
+        departemen: profil.departemen,
+        departemen_nama: profil.departemen_nama || null,
+        jabatan: profil.jabatan,
+        jabatan_nama: profil.jabatan_nama || null,
+        bagian: profil.bagian,
+        atasan_nik: profil.atasan_nik || null,
+        atasan_nama: profil.atasan_nama || null,
+        atasan_jabatan: profil.atasan_jabatan || null,
+        atasan_telp: profil.atasan_telp || null,
+        atasan_jenkel: profil.atasan_jenkel ?? null,
+        atasan_aktif: Boolean(profil.atasan_aktif),
+        manager_nik: profil.manager_nik || null,
+        manager_nama: profil.manager_nama || null,
+        manager_telp: profil.manager_telp || null,
+        manager_jenkel: profil.manager_jenkel ?? null,
+        langsung_hrd: Boolean(profil.langsung_hrd),
+        rantai_atasan: profil.rantai_atasan || [],
+        atasan_bermasalah: Boolean(profil.atasan_bermasalah),
+        rantai_terputus: Boolean(profil.rantai_terputus),
+        peringatan_atasan: profil.peringatan_atasan || null,
+        masih_password_awal: Boolean(profil.masih_password_awal),
+        bawahan_langsung: Number(profil.bawahan_langsung || 0),
+        total_bawahan: Number(profil.total_bawahan || 0),
+        roles,
+    }
 }
 
 const signToken = (user, roles) =>
     jwt.sign(
         { nik: user.nik, nama: user.nama, roles, pabrik: user.pabrik },
         process.env.JWT_SECRET,
-        { expiresIn: process.env.JWT_EXPIRES_IN || '8h' }
+        { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
     )
+
+/** Password awal akun mobile: tahun lahir, atau "123456" bila kar_tgllahir kosong. */
+export function passwordAwalDariTahun(tahun) {
+    const ada = tahun !== null && tahun !== undefined && Number(tahun) > 0 && String(tahun) !== '0000'
+    return ada ? String(tahun) : '123456'
+}
 
 /** POST /auth/login — { nik, password } */
 export const login = async (req, res, next) => {
@@ -74,7 +186,8 @@ export const login = async (req, res, next) => {
         if (!nik || !password) return error(res, 'NIK dan password wajib diisi', 400)
 
         const [rows] = await pool.query(
-            `SELECT kar_Nik, kar_nama, kar_status_aktif, password_mobile, pwd_mobile_aktif
+            `SELECT kar_Nik, kar_nama, kar_status_aktif, YEAR(kar_tgllahir) AS tahun_lahir,
+                    password_mobile, pwd_mobile_aktif
              FROM tkaryawan WHERE kar_Nik = ?`,
             [nik]
         )
@@ -84,15 +197,28 @@ export const login = async (req, res, next) => {
         if (Number(k.pwd_mobile_aktif) === 0) {
             return error(res, 'Akun mobile Anda dinonaktifkan, hubungi HRD', 403)
         }
-        if (!k.password_mobile) {
-            return error(res, 'Akun mobile belum diaktifkan (password belum di-set), hubungi HRD', 403)
-        }
         if (Number(k.kar_status_aktif) !== 1) {
             return error(res, 'Karyawan tidak aktif', 403)
         }
 
-        const cocok = await bcrypt.compare(password, k.password_mobile)
-        if (!cocok) return error(res, 'NIK atau password salah', 401)
+        if (!k.password_mobile) {
+            // Auto-aktif saat login pertama (cukup migrasi SQL tanpa wajib run seed manual).
+            const awal = passwordAwalDariTahun(k.tahun_lahir)
+            if (password !== awal) {
+                return error(res, 'NIK atau password salah', 401)
+            }
+            const hash = await bcrypt.hash(awal, 10)
+            await pool.query(
+                `UPDATE tkaryawan
+                 SET password_mobile = ?, pwd_mobile_aktif = 1,
+                     pwd_mobile_diubah_oleh = 'sistem', pwd_mobile_diubah_pada = NOW()
+                 WHERE kar_Nik = ? AND password_mobile IS NULL`,
+                [hash, nik]
+            )
+        } else {
+            const cocok = await bcrypt.compare(password, k.password_mobile)
+            if (!cocok) return error(res, 'NIK atau password salah', 401)
+        }
 
         const profil = await profilKaryawan(nik)
         const roles = await resolveRoles(nik)
@@ -102,26 +228,7 @@ export const login = async (req, res, next) => {
             {
                 token: signToken(profil, roles),
                 roles,
-                user: {
-                    nik: profil.nik,
-                    nama: profil.nama,
-                    pabrik: profil.pabrik,
-                    pabrik_nama: profil.pabrik_nama,
-                    departemen: profil.departemen,
-                    departemen_nama: profil.departemen_nama || null,
-                    jabatan: profil.jabatan,
-                    jabatan_nama: profil.jabatan_nama || null,
-                    bagian: profil.bagian,
-                    atasan_nik: profil.atasan_nik || null,
-                    atasan_nama: profil.atasan_nama || null,
-                    atasan_telp: profil.atasan_telp || null,
-                    atasan_jenkel: profil.atasan_jenkel ?? null,
-                    manager_nik: profil.manager_nik || null,
-                    manager_nama: profil.manager_nama || null,
-                    manager_telp: profil.manager_telp || null,
-                    manager_jenkel: profil.manager_jenkel ?? null,
-                    roles,
-                },
+                user: formatUserProfil(profil, roles),
             },
             'Login berhasil'
         )
@@ -137,26 +244,7 @@ export const me = async (req, res, next) => {
         const profil = await profilKaryawan(nik)
         if (!profil) return error(res, 'Karyawan tidak ditemukan', 404)
         const roles = await resolveRoles(nik)
-        success(res, {
-            nik: profil.nik,
-            nama: profil.nama,
-            pabrik: profil.pabrik,
-            pabrik_nama: profil.pabrik_nama,
-            departemen: profil.departemen,
-            departemen_nama: profil.departemen_nama || null,
-            jabatan: profil.jabatan,
-            jabatan_nama: profil.jabatan_nama || null,
-            bagian: profil.bagian,
-            atasan_nik: profil.atasan_nik || null,
-            atasan_nama: profil.atasan_nama || null,
-            atasan_telp: profil.atasan_telp || null,
-            atasan_jenkel: profil.atasan_jenkel ?? null,
-            manager_nik: profil.manager_nik || null,
-            manager_nama: profil.manager_nama || null,
-            manager_telp: profil.manager_telp || null,
-            manager_jenkel: profil.manager_jenkel ?? null,
-            roles,
-        })
+        success(res, formatUserProfil(profil, roles))
     } catch (err) {
         next(err)
     }

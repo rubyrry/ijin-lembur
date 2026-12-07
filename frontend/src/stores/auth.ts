@@ -9,7 +9,19 @@ function rapikanProfil(p: Profil | null): Profil | null {
     nama: formatNama(p.nama) || p.nama,
     atasan_nama: p.atasan_nama ? formatNama(p.atasan_nama) : p.atasan_nama,
     manager_nama: p.manager_nama ? formatNama(p.manager_nama) : p.manager_nama,
+    rantai_atasan: Array.isArray(p.rantai_atasan)
+      ? p.rantai_atasan.map((n) => ({ ...n, nama: formatNama(n.nama) || n.nama }))
+      : [],
   };
+}
+
+export interface RantaiAtasanNode {
+  level: number;
+  tahap: string;
+  nik: string;
+  nama: string;
+  jabatan?: string | null;
+  is_manager: boolean;
 }
 
 export interface Profil {
@@ -24,12 +36,22 @@ export interface Profil {
   bagian?: string;
   atasan_nik?: string | null;
   atasan_nama?: string | null;
+  atasan_jabatan?: string | null;
   atasan_telp?: string | null;
   atasan_jenkel?: number | null;
+  atasan_aktif?: boolean;
   manager_nik?: string | null;
   manager_nama?: string | null;
   manager_telp?: string | null;
   manager_jenkel?: number | null;
+  langsung_hrd?: boolean;
+  rantai_atasan?: RantaiAtasanNode[];
+  atasan_bermasalah?: boolean;
+  rantai_terputus?: boolean;
+  peringatan_atasan?: string | null;
+  masih_password_awal?: boolean;
+  bawahan_langsung?: number;
+  total_bawahan?: number;
   roles: string[];
 }
 
@@ -69,6 +91,8 @@ export const useAuthStore = defineStore("auth", {
     /** Aturan akses menu izin/lembur: semua role boleh mengajukan untuk diri. */
     roleUtama: (s): string => s.profil?.roles?.[0] || "karyawan",
     labelRole(s): string {
+      const jab = formatNama(s.profil?.jabatan_nama || s.profil?.jabatan || "");
+      if (jab) return jab;
       const r = s.profil?.roles || [];
       if (r.includes("manager")) return "Manager";
       if (r.includes("atasan")) return "Atasan";
@@ -111,6 +135,7 @@ export const useAuthStore = defineStore("auth", {
     },
     async gantiPassword(lama: string, baru: string) {
       await api.post("/auth/ganti-password", { password_lama: lama, password_baru: baru });
+      await this.muatProfil();
     },
     logout() {
       this.token = "";

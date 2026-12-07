@@ -2,6 +2,12 @@ export const errorHandler = (err, req, res, next) => {
     if (res.headersSent) return next(err)
     console.error('❌ ERROR:', err.message)
 
+    if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({
+            success: false,
+            message: 'Ukuran file lampiran melebihi batas maksimal 5 MB.',
+        })
+    }
     if (err.code === 'ER_DUP_ENTRY') {
         const detail = err.sqlMessage ? `: ${err.sqlMessage}` : ''
         return res.status(409).json({ success: false, message: `Data sudah ada (duplikat)${detail}` })

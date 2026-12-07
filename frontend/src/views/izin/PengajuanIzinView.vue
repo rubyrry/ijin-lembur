@@ -24,38 +24,29 @@
       </button>
     </div>
 
-    <div v-if="sukses" class="notif notif-sukses">
-      <div>{{ sukses }}</div>
-      <div v-if="tiketTerakhir || waUrl" class="notif-aksi">
-        <router-link
-          v-if="tiketTerakhir"
-          :to="{ name: 'tracking-detail', params: { jenis: 'ijin', tiket: tiketTerakhir } }"
-          class="tautan-kecil"
-        >
-          Lihat Status Tiket
-        </router-link>
-        <span v-if="tiketTerakhir && waUrl" aria-hidden="true">·</span>
-        <a
-          v-if="waUrl"
-          :href="waUrl"
-          target="_blank"
-          rel="noopener"
-          class="tautan-kecil"
-        >
-          Buka WhatsApp
-        </a>
-      </div>
+    <div v-if="auth.profil?.peringatan_atasan && !modeEdit" class="notif notif-peringatan" role="alert">
+      <strong>Perhatian:</strong> {{ auth.profil.peringatan_atasan }}
+      Anda tetap dapat mengajukan izin, namun pengajuan tidak dapat diteruskan otomatis sebelum atasan diatur HRD.
     </div>
-    <div v-if="gagal" class="notif notif-gagal">{{ galat }}</div>
 
     <div v-if="modeEdit" class="notif notif-info">
       <strong>Ubah pengajuan {{ tiketEdit }}</strong> — perubahan hanya dapat dilakukan
       selama masih menunggu persetujuan Atasan.
       <button class="tautan-kecil" @click="batalEdit">Batal</button>
     </div>
-    <div v-if="modeEdit && !bisaEdit" class="notif notif-gagal">
+    <div v-if="modeEdit && gagal && galat" class="notif notif-gagal" role="alert">
+      {{ galat }}
+      <button type="button" class="tautan-kecil" @click="muatEdit">Coba lagi</button>
+    </div>
+    <div v-else-if="modeEdit && !bisaEdit" class="notif notif-gagal">
       Pengajuan ini sudah diproses Atasan sehingga tidak dapat diedit.
     </div>
+
+    <HasilPecahTiketCard
+      jenis="ijin"
+      :items="hasilPecah"
+      @tutup="hasilPecah = []"
+    />
 
     <Transition name="tab-fade" mode="out-in">
     <form ref="formEl" :key="tipe" class="kartu" novalidate @submit.prevent="kirim">
@@ -108,48 +99,39 @@
           <label>Jam Mulai</label>
           <AppDateTimeInput v-model="form.jam" type="time" />
         </div>
-        <div v-if="spesifikasi.pakai_jam2" class="field">
+        <div
+          v-if="spesifikasi.pakai_jam2"
+          class="field"
+          :class="{ 'is-error': Boolean(form.jam && form.jam2 && form.jam2 < form.jam) }"
+        >
           <label>Jam Selesai</label>
           <AppDateTimeInput v-model="form.jam2" type="time" />
+          <div v-if="form.jam && form.jam2 && form.jam2 < form.jam" class="field-error">
+            Jam akhir lebih awal dari jam mulai.
+          </div>
         </div>
-      </div>
-
-      <!-- Keterangan -->
-      <div class="field" :class="{ 'is-error': cobaKirim && !!galatField.keterangan }">
-        <label class="wajib">Keterangan</label>
-        <AppSelect
-          v-model="form.keterangan"
-          placeholder="Pilih keterangan"
-          aria-label="Keterangan"
-          :options="opsiKeterangan"
-        />
-        <div v-if="cobaKirim && galatField.keterangan" class="field-error">{{ galatField.keterangan }}</div>
       </div>
 
       <!-- Kolektif: filter + pilih karyawan -->
       <template v-if="tipe === 'kolektif'">
-        <div class="field" :class="{ 'is-error': cobaKirim && !!galatField.pabrik }">
-          <label class="wajib">Pabrik</label>
-          <AppSelect
-            v-model="filter.pabrik"
-            placeholder="Pilih pabrik"
-            aria-label="Pabrik"
-            :options="opsiPabrik"
-            @change="gantiPabrik"
-          />
-          <div v-if="cobaKirim && galatField.pabrik" class="field-error">{{ galatField.pabrik }}</div>
+        <div class="cakupan-terkunci" :class="{ 'is-error': cobaKirim && !!galatField.pabrik }">
+          <span class="cakupan-terkunci-ikon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          </span>
+          <div class="cakupan-terkunci-teks">
+            <div class="cakupan-terkunci-nilai">
+              {{ opsiPabrik.find((o) => o.value === filter.pabrik)?.label || filter.pabrik || "Pabrik belum diatur" }}
+              · {{ opsiDepartemen.find((o) => o.value === filter.departemen)?.label || filter.departemen || "Departemen belum diatur" }}
+            </div>
+            <div class="cakupan-terkunci-ket">Hanya dapat mengajukan untuk karyawan sepabrik &amp; sedepartemen dengan Anda</div>
+            <div v-if="cobaKirim && galatField.pabrik" class="field-error" style="margin-top: 4px">{{ galatField.pabrik }}</div>
+          </div>
         </div>
 
         <div class="baris-form">
-          <div class="field">
-            <label>Departemen</label>
-            <AppSelect
-              v-model="filter.departemen"
-              aria-label="Departemen"
-              :options="opsiDepartemen"
-              @change="gantiFilter"
-            />
-          </div>
           <div class="field">
             <label>Jabatan</label>
             <AppSelect
@@ -159,15 +141,14 @@
               @change="gantiFilter"
             />
           </div>
-        </div>
-
-        <div class="field">
-          <label>Bagian</label>
-          <AppSelect
-            v-model="filter.bagian"
-            aria-label="Bagian"
-            :options="opsiBagian"
-          />
+          <div class="field">
+            <label>Bagian</label>
+            <AppSelect
+              v-model="filter.bagian"
+              aria-label="Bagian"
+              :options="opsiBagian"
+            />
+          </div>
         </div>
 
         <div class="field" :class="{ 'is-error': cobaKirim && !!galatField.karyawan }">
@@ -181,11 +162,11 @@
             :jabatan-label="labelJabatan"
             :bagian="filter.bagian"
             :selected-items="dipilih"
-            :disabled="!filter.pabrik"
+            :disabled="!filter.pabrik || !filter.departemen"
             @confirm="terapkanPilihanKaryawan"
           />
           <div class="bantuan">
-            Klik untuk membuka daftar karyawan sesuai filter pabrik/departemen/jabatan/bagian di atas.
+            Klik untuk memilih karyawan sepabrik &amp; sedepartemen (dapat disaring lagi menurut jabatan/bagian).
           </div>
           <div v-if="cobaKirim && galatField.karyawan" class="field-error">{{ galatField.karyawan }}</div>
         </div>
@@ -197,12 +178,14 @@
               v-if="dipilih.length"
               class="btn-hapus-semua"
               type="button"
-              @click="hapusSemua"
+              @click="hapusSemua($event)"
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="3 6 5 6 21 6" />
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 6h18" />
+                <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
                 <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                <path d="M10 11v6M14 11v6" />
+                <line x1="10" y1="11" x2="10" y2="17" />
+                <line x1="14" y1="11" x2="14" y2="17" />
               </svg>
               <span>Hapus semua</span>
             </button>
@@ -213,7 +196,7 @@
               :key="k.nik"
               class="tag-nik"
               role="button"
-              @click="hapusNik(k.nik)"
+              @click="hapusNik(k.nik, $event)"
             >
               {{ formatNama(k.nama) }} ({{ k.nik }}) ×
             </span>
@@ -235,32 +218,72 @@
         <div class="bantuan">{{ form.alasan.length }}/100 karakter</div>
       </div>
 
-      <!-- Lampiran: hanya tampil dan wajib untuk keterangan Sakit -->
-      <div v-if="form.keterangan === 0" class="field" :class="{ 'is-error': cobaKirim && !!galatField.lampiran }">
-        <label class="wajib">Lampiran (foto surat dokter)</label>
-        <button class="btn-tambah" type="button" @click="pilihLampiran">
-          <Icon name="plus" size="sm" />
-          Tambah foto surat dokter (wajib)
-        </button>
+      <!-- Lampiran: opsional, bisa lebih dari 1 foto (maks 5) dengan kompresi otomatis -->
+      <div class="field">
+        <label>Lampiran Foto (opsional, maks {{ MAKS_LAMPIRAN }} foto)</label>
+        <div class="baris-aksi" style="align-items:center;gap:8px;flex-wrap:wrap">
+          <button
+            class="btn-tambah"
+            type="button"
+            :disabled="mengunggahLampiran || lampiranList.length >= MAKS_LAMPIRAN"
+            @click="pilihLampiran"
+          >
+            <Icon name="plus" size="sm" />
+            {{
+              mengunggahLampiran
+                ? "Mengompres & mengunggah..."
+                : lampiranList.length > 0
+                  ? `Tambah foto (${lampiranList.length}/${MAKS_LAMPIRAN})`
+                  : "Tambah foto lampiran (opsional)"
+            }}
+          </button>
+          <button
+            v-if="lampiranList.length > 0"
+            class="btn-hapus-semua"
+            type="button"
+            @click="hapusLampiran($event)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18" />
+              <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <line x1="10" y1="11" x2="10" y2="17" />
+              <line x1="14" y1="11" x2="14" y2="17" />
+            </svg>
+            <span>Hapus semua</span>
+          </button>
+        </div>
         <input
           ref="fileInput"
           type="file"
-          accept="image/*"
+          multiple
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
           @change="handleFile"
           style="display:none"
         />
-        <div v-if="cobaKirim && galatField.lampiran" class="field-error">{{ galatField.lampiran }}</div>
-        <div class="bantuan" v-if="namaLampiran">Terunggah: {{ namaLampiran }}</div>
-        <img
-          v-if="pratinjauLampiran"
-          :src="pratinjauLampiran"
-          alt="Pratinjau lampiran"
-          style="max-width:100%;max-height:200px;border-radius:10px;margin-top:6px;border:1px solid var(--border-default)"
-        />
+        <TransitionGroup v-if="lampiranList.length > 0" name="list-item" tag="div" class="lampiran-grid">
+          <div v-for="l in lampiranList" :key="l.id" class="lampiran-thumb">
+            <img v-if="l.previewUrl" :src="l.previewUrl" :alt="l.nama" />
+            <div class="lampiran-thumb-meta">
+              <span class="lampiran-thumb-nama" :title="l.nama">{{ l.nama }}</span>
+              <small v-if="l.ukuran">{{ formatUkuranRingkas(l.ukuran) }}</small>
+            </div>
+            <button
+              type="button"
+              class="lampiran-thumb-hapus"
+              aria-label="Hapus foto"
+              title="Hapus foto"
+              @click="hapusSatuLampiran(l.id, $event)"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </TransitionGroup>
         <div class="bantuan">
-          Pilih dari galeri atau kamera HP. Format JPG/PNG/WEBP/GIF, maks 5 MB.
-          Wajib diisi karena keterangannya <strong>Sakit</strong>.
-          Lampiran lama dipertahankan bila tidak diganti.
+          Format JPG/PNG/WEBP, maks 5 MB/foto.
         </div>
       </div>
 
@@ -272,19 +295,29 @@
         Saya sudah mengecek tanggal ini dan tetap ingin mengirim pengajuan duplikat.
       </label>
 
-      <div v-if="gagal" class="notif notif-gagal" role="alert">{{ galat }}</div>
+      <div v-if="perluKonfirmasi && gagal" class="notif notif-gagal" role="alert">{{ galat }}</div>
 
-      <p v-if="!modeEdit && tujuanWa" class="wa-tujuan">
+      <div v-if="terpecahKolektif && !modeEdit" class="notif notif-info" style="margin-bottom: 10px">
+        Peserta memiliki <strong>{{ jalurKolektif.length }} jalur atasan berbeda</strong> dan akan
+        otomatis dibuat menjadi <strong>{{ jalurKolektif.length }} tiket terpisah</strong>
+        ({{ ringkasanJalurKolektif }}). Tombol WhatsApp tiap tiket tampil setelah dikirim.
+      </div>
+      <div v-else-if="infoAutoAcc && !modeEdit" class="notif notif-info" style="margin-bottom: 10px">
+        {{ infoAutoAcc }}
+      </div>
+
+      <p v-if="pakaiWaSubmit && tujuanWa" class="wa-tujuan">
         Kirim ke: <strong>{{ tujuanWa }}</strong>
       </p>
 
       <button
         class="btn"
-        :class="{ 'is-belum-lengkap': !formLengkap && !memuat }"
+        :class="{ 'btn-wa': pakaiWaSubmit, 'is-belum-lengkap': !formLengkap && !memuat }"
         :aria-disabled="!formLengkap"
         type="submit"
-        :disabled="memuat || (modeEdit && !bisaEdit)"
+        :disabled="memuat || mengunggahLampiran || (modeEdit && (!bisaEdit || !adaPerubahan))"
       >
+        <Icon v-if="pakaiWaSubmit && !memuat" name="whatsapp" style="width: 18px; height: 18px" />
         {{
           memuat
             ? modeEdit
@@ -292,35 +325,48 @@
               : "Mengirim..."
             : modeEdit
               ? "Perbarui Pengajuan"
-              : "Kirim & Bagikan ke WhatsApp"
+              : terpecahKolektif
+                ? `Kirim Pengajuan (${jalurKolektif.length} Tiket)`
+                : pakaiWaSubmit
+                  ? "Kirim & Bagikan ke WhatsApp"
+                  : "Kirim Pengajuan"
         }}
       </button>
     </form>
     </Transition>
 
     <div class="catatan">
-      Alur: Karyawan → Atasan → Manager → HRD (karyawan tanpa atasan langsung ke Manager;
-      pengajuan mandiri Manager langsung ke HRD). Nomor izin (IJN.xxx) terbit setelah HRD
-      menyetujui.
+      Alur: Karyawan → Atasan (berjenjang hingga Manager) → HRD (pengajuan Manager langsung ke
+      HRD; karyawan tanpa atasan aktif tetap tersimpan dan menunggu pengaturan/proses HRD). Nomor
+      izin (IJN.xxx) terbit setelah HRD menyetujui.
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import api, { pesanError } from "@/api/axios";
 import { useAuthStore } from "@/stores/auth";
-import { buatUrlWhatsapp, labelTujuanWa } from "@/composables/useWhatsapp";
-import { formatNama } from "@/utils/periode";
+import { useToast } from "@/composables/useToast";
+import {
+  arahkanTabWhatsapp,
+  buatUrlWhatsapp,
+  labelTujuanWa,
+  siapkanTabWhatsapp,
+} from "@/composables/useWhatsapp";
+import { formatNama, tanggalHariIni } from "@/utils/periode";
+import { serpihanHapus } from "@/utils/serpihan";
 import AppSelect from "@/components/AppSelect.vue";
 import AppDateTimeInput from "@/components/AppDateTimeInput.vue";
 import KaryawanPickerModal, { type KaryawanPickerItem } from "@/components/KaryawanPickerModal.vue";
+import HasilPecahTiketCard, { type ItemHasilPecah } from "@/components/HasilPecahTiketCard.vue";
 import Icon from "@/components/Icons.vue";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const toast = useToast();
 
 const fileInput = ref<HTMLInputElement | null>(null);
 const formEl = ref<HTMLFormElement | null>(null);
@@ -344,13 +390,6 @@ interface Karyawan {
   bagian: string;
 }
 
-const daftarKeterangan = [
-  { nilai: 0, label: "Sakit" },
-  { nilai: 1, label: "Ijin" },
-  { nilai: 2, label: "Alpha" },
-  { nilai: 3, label: "Lain Lain" },
-];
-
 const daftarJenis = ref<JenisIzin[]>([]);
 const daftarPabrik = ref<Opsi[]>([]);
 const daftarDepartemen = ref<Opsi[]>([]);
@@ -358,12 +397,23 @@ const daftarJabatan = ref<Opsi[]>([]);
 const daftarBagian = ref<string[]>([]);
 
 const opsiJenis = computed(() => daftarJenis.value.map((j) => ({ value: j.id, label: j.nama })));
-const opsiKeterangan = daftarKeterangan.map((k) => ({ value: k.nilai, label: k.label }));
-const opsiPabrik = computed(() => daftarPabrik.value.map((p) => ({ value: p.kode, label: p.nama })));
-const opsiDepartemen = computed(() => [
-  { value: "", label: "Semua Departemen" },
-  ...daftarDepartemen.value.map((d) => ({ value: d.kode, label: d.nama })),
-]);
+const opsiPabrik = computed(() => {
+  const list = daftarPabrik.value.map((p) => ({ value: p.kode, label: p.nama }));
+  if (filter.pabrik && !list.some((x) => x.value === filter.pabrik)) {
+    list.unshift({ value: filter.pabrik, label: auth.profil?.pabrik_nama || filter.pabrik });
+  }
+  return list;
+});
+const opsiDepartemen = computed(() => {
+  const list = daftarDepartemen.value.map((d) => ({ value: d.kode, label: d.nama }));
+  if (filter.departemen && !list.some((x) => x.value === filter.departemen)) {
+    list.unshift({
+      value: filter.departemen,
+      label: auth.profil?.departemen_nama || filter.departemen,
+    });
+  }
+  return list;
+});
 const opsiJabatan = computed(() => [
   { value: "", label: "Semua Jabatan" },
   ...daftarJabatan.value.map((j) => ({ value: j.kode, label: j.nama })),
@@ -373,17 +423,28 @@ const opsiBagian = computed(() => [
   ...daftarBagian.value.map((b) => ({ value: b, label: b })),
 ]);
 const labelPabrik = computed(
-  () => daftarPabrik.value.find((p) => p.kode === filter.pabrik)?.nama || ""
+  () =>
+    daftarPabrik.value.find((p) => p.kode === filter.pabrik)?.nama ||
+    auth.profil?.pabrik_nama ||
+    filter.pabrik
 );
 const labelDepartemen = computed(
-  () => daftarDepartemen.value.find((d) => d.kode === filter.departemen)?.nama || ""
+  () =>
+    daftarDepartemen.value.find((d) => d.kode === filter.departemen)?.nama ||
+    auth.profil?.departemen_nama ||
+    filter.departemen
 );
 const labelJabatan = computed(
   () => daftarJabatan.value.find((j) => j.kode === filter.jabatan)?.nama || ""
 );
 const dipilih = ref<Karyawan[]>([]);
 
-const filter = reactive({ pabrik: "", departemen: "", jabatan: "", bagian: "" });
+const filter = reactive({
+  pabrik: String(auth.profil?.pabrik || ""),
+  departemen: String(auth.profil?.departemen || ""),
+  jabatan: "",
+  bagian: "",
+});
 
 const tipe = ref<"mandiri" | "kolektif">("mandiri");
 const memuat = ref(false);
@@ -401,39 +462,100 @@ const bisaEdit = ref(true);
 
 const form = reactive({
   jenis_id: 0,
-  tanggal: "",
+  tanggal: tanggalHariIni(),
   tanggal2: "",
   jam: "",
   jam2: "",
-  keterangan: -1,
   alasan: "",
-  lampiran_id: 0,
 });
 
-const namaLampiran = ref("");
-const pratinjauLampiran = ref("");
+interface LampiranItem {
+  id: number;
+  nama: string;
+  ukuran: number;
+  previewUrl: string;
+}
+interface JalurKelompok {
+  status: string;
+  status_label: string;
+  approver_nik: string | null;
+  penerima: {
+    nik: string;
+    nama: string;
+    jabatan: string | null;
+    jenkel: number | null;
+    is_manager: boolean;
+  } | null;
+  rantai_terputus: boolean;
+  peringatan_atasan: string | null;
+  jumlah_karyawan: number;
+  niks: string[];
+  auto_acc_count: number;
+}
+
+const MAKS_LAMPIRAN = 5;
+const lampiranList = ref<LampiranItem[]>([]);
+const mengunggahLampiran = ref(false);
+const jalurKolektif = ref<JalurKelompok[]>([]);
+const hasilPecah = ref<ItemHasilPecah[]>([]);
+
+function formatUkuranRingkas(b: number) {
+  if (!b) return "";
+  return b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function labelKelompok(g: JalurKelompok): string {
+  if (g.status === "menunggu_hrd") return "HRD";
+  if (g.penerima) {
+    const peran = g.penerima.is_manager ? "Manager" : g.penerima.jabatan || "Atasan";
+    return labelTujuanWa(peran, g.penerima.nama, g.penerima.jenkel) || formatNama(g.penerima.nama);
+  }
+  return "Tanpa Atasan";
+}
+
+const terpecahKolektif = computed(
+  () => tipe.value === "kolektif" && !modeEdit.value && jalurKolektif.value.length > 1
+);
+const ringkasanJalurKolektif = computed(() =>
+  jalurKolektif.value.map((g) => `${labelKelompok(g)} (${g.jumlah_karyawan} org)`).join(" · ")
+);
+const infoAutoAcc = computed(() => {
+  if (tipe.value !== "kolektif" || jalurKolektif.value.length !== 1) return "";
+  const g = jalurKolektif.value[0];
+  if (!g.auto_acc_count) return "";
+  const tujuan =
+    g.status === "menunggu_hrd"
+      ? "HRD"
+      : g.penerima
+        ? labelKelompok(g)
+        : "HRD (menunggu pengaturan atasan)";
+  return `Persetujuan Anda otomatis disetujui (${g.auto_acc_count} karyawan) — langsung diteruskan ke ${tujuan}.`;
+});
 
 const spesifikasi = computed(() => daftarJenis.value.find((j) => j.id === form.jenis_id)?.form);
 
 const galatField = computed(() => ({
   jenis: !form.jenis_id ? "Jenis izin wajib dipilih." : "",
   tanggal: !form.tanggal ? "Tanggal wajib diisi." : "",
-  keterangan: form.keterangan < 0 ? "Keterangan wajib dipilih." : "",
-  pabrik: tipe.value === "kolektif" && !filter.pabrik ? "Pabrik wajib dipilih." : "",
+  pabrik:
+    tipe.value === "kolektif" && (!filter.pabrik || !filter.departemen)
+      ? "Data pabrik/departemen akun Anda belum lengkap."
+      : "",
   karyawan:
     tipe.value === "kolektif" && dipilih.value.length === 0
       ? "Minimal satu karyawan wajib dipilih."
       : "",
   alasan: !form.alasan.trim() ? "Alasan wajib diisi." : "",
-  lampiran:
-    form.keterangan === 0 && !form.lampiran_id && !namaLampiran.value
-      ? "Foto surat dokter wajib dilampirkan."
-      : "",
 }));
 
 const formLengkap = computed(() => Object.values(galatField.value).every((msg) => !msg));
 
 const tujuanWa = computed(() => {
+  if (tipe.value === "kolektif" && jalurKolektif.value.length === 1) {
+    const g = jalurKolektif.value[0];
+    return g.penerima && g.status !== "menunggu_hrd" ? labelKelompok(g) : "";
+  }
+  if (tipe.value === "kolektif" && jalurKolektif.value.length > 1) return "";
   const p = auth.profil;
   if (!p) return "";
   if (p.atasan_nama) {
@@ -449,8 +571,55 @@ const tujuanWa = computed(() => {
   return "";
 });
 
+let cekJalurSeq = 0;
+async function periksaJalurKolektif() {
+  if (tipe.value !== "kolektif" || dipilih.value.length === 0) {
+    jalurKolektif.value = [];
+    return;
+  }
+  const seq = ++cekJalurSeq;
+  try {
+    const { data } = await api.post("/pengajuan/cek-jalur", {
+      niks: dipilih.value.map((d) => d.nik),
+    });
+    if (seq !== cekJalurSeq) return;
+    jalurKolektif.value = Array.isArray(data?.data?.kelompok) ? data.data.kelompok : [];
+  } catch {
+    if (seq === cekJalurSeq) jalurKolektif.value = [];
+  }
+}
+
+watch(
+  () => [tipe.value, dipilih.value.map((d) => d.nik).join(",")],
+  () => void periksaJalurKolektif()
+);
+
+function terapkanFilterKunci() {
+  filter.pabrik = String(auth.profil?.pabrik || "");
+  filter.departemen = String(auth.profil?.departemen || "");
+  filter.jabatan = "";
+  filter.bagian = "";
+}
+
+function hapusSatuLampiran(id: number, ev?: Event) {
+  serpihanHapus(ev, 8);
+  const item = lampiranList.value.find((x) => x.id === id);
+  if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  lampiranList.value = lampiranList.value.filter((x) => x.id !== id);
+  api.delete(`/upload/lampiran/${id}`).catch(() => {});
+}
+
+function hapusLampiran(ev?: Event) {
+  if (ev) serpihanHapus(ev, 14);
+  for (const item of lampiranList.value) {
+    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    if (ev) api.delete(`/upload/lampiran/${item.id}`).catch(() => {});
+  }
+  lampiranList.value = [];
+}
+
 function gantiTipe(t: "mandiri" | "kolektif") {
-  if (modeEdit.value) return;
+  if (modeEdit.value || tipe.value === t) return;
   tipe.value = t;
   cobaKirim.value = false;
   sukses.value = "";
@@ -458,38 +627,53 @@ function gantiTipe(t: "mandiri" | "kolektif") {
   galat.value = "";
   perluKonfirmasi.value = false;
   konfirmasiDuplikat.value = false;
-  form.tanggal = "";
+  form.jenis_id = 0;
+  form.tanggal = tanggalHariIni();
   form.tanggal2 = "";
-  form.keterangan = -1;
+  form.jam = "";
+  form.jam2 = "";
+  form.alasan = "";
+  hapusLampiran();
   dipilih.value = [];
-  filter.pabrik = "";
-  filter.departemen = "";
-  filter.jabatan = "";
-  filter.bagian = "";
+  terapkanFilterKunci();
   daftarDepartemen.value = [];
   daftarBagian.value = [];
   if (t === "kolektif") void muatBertingkat();
 }
 
 async function muatJenis() {
-  const { data } = await api.get("/master/jenis-izin");
-  daftarJenis.value = data.data;
+  try {
+    const { data } = await api.get("/master/jenis-izin");
+    daftarJenis.value = data.data || [];
+  } catch {
+    /* abaikan agar tidak memblokir muatEdit */
+  }
 }
 
 async function muatMaster() {
-  const [p, j] = await Promise.all([
-    api.get("/master/pabrik"),
-    api.get("/master/jabatan"),
-  ]);
-  daftarPabrik.value = p.data.data;
-  daftarJabatan.value = j.data.data;
+  const reqs: Promise<any>[] = [
+    api.get("/master/pabrik").catch(() => null),
+    api.get("/master/jabatan").catch(() => null),
+  ];
+  if (filter.pabrik) {
+    reqs.push(api.get("/master/departemen", { params: { pabrik: filter.pabrik } }).catch(() => null));
+  }
+  const [p, j, d] = await Promise.all(reqs);
+  if (p?.data?.data) daftarPabrik.value = p.data.data;
+  if (j?.data?.data) daftarJabatan.value = j.data.data;
+  if (d?.data?.data) daftarDepartemen.value = d.data.data;
 }
 
 async function muatBertingkat() {
-  const params: Record<string, string> = {};
-  if (filter.pabrik) params.pabrik = filter.pabrik;
-  const [d, b] = await Promise.all([
-    api.get("/master/departemen", { params }),
+  if (!filter.pabrik) {
+    daftarJabatan.value = [];
+    daftarBagian.value = [];
+    return;
+  }
+  const paramsJab: Record<string, string> = { pabrik: filter.pabrik };
+  if (filter.departemen) paramsJab.departemen = filter.departemen;
+  const [j, b] = await Promise.all([
+    api.get("/master/jabatan", { params: paramsJab }),
     api.get("/master/bagian", {
       params: {
         pabrik: filter.pabrik,
@@ -498,19 +682,11 @@ async function muatBertingkat() {
       },
     }),
   ]);
-  daftarDepartemen.value = d.data.data;
+  daftarJabatan.value = j.data.data;
   daftarBagian.value = b.data.data;
 }
 
-/** Pabrik adalah filter utama: ganti pabrik → dep/jab/bagian ikut direset. */
-async function gantiPabrik() {
-  filter.departemen = "";
-  filter.jabatan = "";
-  filter.bagian = "";
-  await muatBertingkat();
-}
-
-/** Ganti Departemen/Jabatan → pilihan Bagian ikut tersaring. */
+/** Ganti Jabatan → pilihan Bagian ikut tersaring. */
 async function gantiFilter() {
   filter.bagian = "";
   await muatBertingkat();
@@ -525,11 +701,13 @@ function terapkanPilihanKaryawan(items: KaryawanPickerItem[]) {
   }));
 }
 
-function hapusNik(nik: string) {
+function hapusNik(nik: string, ev?: Event) {
+  serpihanHapus(ev, 8);
   dipilih.value = dipilih.value.filter((d) => d.nik !== nik);
 }
 
-function hapusSemua() {
+function hapusSemua(ev?: Event) {
+  serpihanHapus(ev, 14);
   dipilih.value = [];
 }
 
@@ -538,10 +716,10 @@ async function pilihLampiran() {
   fileInput.value.click();
 }
 
-/** Normalisasi & kompres foto kamera HP ke JPEG maks 1600px agar kompatibel lintas browser & ringan di DB. */
+/** Normalisasi & kompres foto kamera HP ke JPEG maks 1280px (kualitas 0.78) agar hemat ruang DB namun tetap tajam dibaca. */
 async function siapkanGambarLampiran(file: File): Promise<File> {
-  const standar = /^image\/(jpeg|png|webp|gif)$/i.test(file.type);
-  if (standar && file.size <= 1.5 * 1024 * 1024) return file;
+  const standar = /^image\/(jpeg|png|webp)$/i.test(file.type);
+  if (standar && file.size <= 200 * 1024) return file;
 
   const url = URL.createObjectURL(file);
   try {
@@ -551,7 +729,7 @@ async function siapkanGambarLampiran(file: File): Promise<File> {
       el.onerror = () => reject(new Error("gagal decode"));
       el.src = url;
     });
-    const maxSisi = 1600;
+    const maxSisi = 1280;
     const skala = Math.min(1, maxSisi / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(img.naturalWidth * skala));
@@ -562,10 +740,10 @@ async function siapkanGambarLampiran(file: File): Promise<File> {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.85)
+      canvas.toBlob(resolve, "image/jpeg", 0.78)
     );
-    if (!blob) return file;
-    const namaDasar = file.name.replace(/\.[^.]+$/, "") || "surat-dokter";
+    if (!blob || (standar && blob.size >= file.size)) return file;
+    const namaDasar = file.name.replace(/\.[^.]+$/, "") || "lampiran";
     return new File([blob], `${namaDasar}.jpg`, { type: "image/jpeg" });
   } catch {
     return file;
@@ -574,30 +752,79 @@ async function siapkanGambarLampiran(file: File): Promise<File> {
   }
 }
 
+const MAKS_LAMPIRAN_MB = 5;
+const MAKS_LAMPIRAN_BYTE = MAKS_LAMPIRAN_MB * 1024 * 1024;
+
 async function handleFile(e: Event) {
   const input = e.target as HTMLInputElement;
-  const fileAsli = input.files?.[0];
-  if (!fileAsli) return;
-  const file = await siapkanGambarLampiran(fileAsli);
-  const fd = new FormData();
-  fd.append("file", file);
+  const files = Array.from(input.files || []);
+  input.value = "";
+  if (files.length === 0) return;
+
+  const sisaSlot = MAKS_LAMPIRAN - lampiranList.value.length;
+  if (sisaSlot <= 0) {
+    toast.warning(`Maksimal ${MAKS_LAMPIRAN} foto lampiran per pengajuan.`);
+    return;
+  }
+  const daftarUpload = files.slice(0, sisaSlot);
+  if (files.length > sisaSlot) {
+    toast.warning(`Hanya ${sisaSlot} foto pertama yang diunggah (maksimal ${MAKS_LAMPIRAN} foto).`);
+  }
+
+  mengunggahLampiran.value = true;
   try {
-    const { data } = await api.post("/upload/lampiran", fd);
-    form.lampiran_id = data.data.id;
-    namaLampiran.value = data.data.nama;
-    gagal.value = false;
-    if (pratinjauLampiran.value) URL.revokeObjectURL(pratinjauLampiran.value);
-    const blob = await api.get(`/pengajuan/ijin/lampiran/${data.data.id}`, {
-      responseType: "blob",
-    });
-    pratinjauLampiran.value = URL.createObjectURL(blob.data);
-    input.value = "";
-  } catch (err) {
-    gagal.value = true;
-    galat.value = pesanError(err);
-    input.value = "";
+    for (const fileAsli of daftarUpload) {
+      if (/^image\/gif$/i.test(fileAsli.type) || /\.gif$/i.test(fileAsli.name)) {
+        toast.error(`${fileAsli.name}: lampiran harus berupa gambar (JPG/PNG/WEBP).`);
+        continue;
+      }
+      if (fileAsli.size > MAKS_LAMPIRAN_BYTE) {
+        const ukuranMb = (fileAsli.size / (1024 * 1024)).toFixed(1).replace(".", ",");
+        toast.error(`${fileAsli.name} (${ukuranMb} MB) melebihi batas ${MAKS_LAMPIRAN_MB} MB.`);
+        continue;
+      }
+      const file = await siapkanGambarLampiran(fileAsli);
+      if (file.size > MAKS_LAMPIRAN_BYTE) {
+        toast.error(`${fileAsli.name} melebihi batas ${MAKS_LAMPIRAN_MB} MB.`);
+        continue;
+      }
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const { data } = await api.post("/upload/lampiran", fd);
+        lampiranList.value.push({
+          id: Number(data.data.id),
+          nama: String(data.data.nama || file.name),
+          ukuran: Number(data.data.ukuran || file.size),
+          previewUrl: URL.createObjectURL(file),
+        });
+        gagal.value = false;
+      } catch (err) {
+        toast.error(pesanError(err));
+      }
+    }
+  } finally {
+    mengunggahLampiran.value = false;
   }
 }
+
+const snapshotAwal = ref("");
+const snapshotSaatIni = computed(() =>
+  JSON.stringify({
+    tipe: tipe.value,
+    jenis_id: form.jenis_id,
+    tanggal: form.tanggal,
+    tanggal2: form.tanggal2,
+    jam: form.jam,
+    jam2: form.jam2,
+    alasan: form.alasan,
+    niks: dipilih.value.map((k) => k.nik).sort(),
+    lampiran: lampiranList.value.map((l) => l.id),
+  })
+);
+const adaPerubahan = computed(
+  () => !modeEdit.value || (Boolean(snapshotAwal.value) && snapshotSaatIni.value !== snapshotAwal.value)
+);
 
 /** Muat data tiket untuk mode edit. */
 async function muatEdit() {
@@ -612,37 +839,47 @@ async function muatEdit() {
     bisaEdit.value = !!d.bisa_edit;
     tipe.value = d.pj_tipe === "kolektif" ? "kolektif" : "mandiri";
     form.jenis_id = Number(d.pj_ji_id) || 0;
-    form.tanggal = String(d.pj_ij_tanggal || "").slice(0, 10);
-    const tgl2 = String(d.pj_ij_tanggal2 || "").slice(0, 10);
+    form.tanggal = String(d.tanggal_mulai || d.pj_ij_tanggal || "").slice(0, 10);
+    const tgl2 = String(d.tanggal_akhir || d.pj_ij_tanggal2 || "").slice(0, 10);
     form.tanggal2 = tgl2 && tgl2 !== form.tanggal ? tgl2 : "";
     form.jam = String(d.pj_jam || "").slice(0, 5) === "00:00" ? "" : String(d.pj_jam || "").slice(0, 5);
     form.jam2 = String(d.pj_jam2 || "").slice(0, 5) === "00:00" ? "" : String(d.pj_jam2 || "").slice(0, 5);
-    form.keterangan = Number(d.pj_keterangan ?? 3);
     form.alasan = d.pj_alasan || "";
-    form.lampiran_id = 0;
+    hapusLampiran();
     dipilih.value = (d.daftar_karyawan || []).map((k: Karyawan) => ({
       nik: k.nik,
       nama: k.nama || k.nik,
       jabatan: k.jabatan || "",
       bagian: k.bagian || "",
     }));
-    if (d.lampiran?.id) {
-      namaLampiran.value = d.lampiran.nama || "lampiran tersimpan";
-      form.lampiran_id = d.lampiran.id;
+    const listLamp = Array.isArray(d.lampiran_list) && d.lampiran_list.length > 0
+      ? d.lampiran_list
+      : d.lampiran?.id
+        ? [d.lampiran]
+        : [];
+    for (const l of listLamp) {
+      let previewUrl = "";
       try {
-        const blob = await api.get(`/pengajuan/ijin/lampiran/${d.lampiran.id}`, {
+        const blob = await api.get(`/pengajuan/ijin/lampiran/${l.id}`, {
           responseType: "blob",
         });
-        if (pratinjauLampiran.value) URL.revokeObjectURL(pratinjauLampiran.value);
-        pratinjauLampiran.value = URL.createObjectURL(blob.data);
+        previewUrl = URL.createObjectURL(blob.data);
       } catch {
         /* pratinjau opsional */
       }
+      lampiranList.value.push({
+        id: Number(l.id),
+        nama: String(l.nama || "lampiran tersimpan"),
+        ukuran: Number(l.ukuran || 0),
+        previewUrl,
+      });
     }
+    snapshotAwal.value = snapshotSaatIni.value;
   } catch (err) {
     gagal.value = true;
     galat.value = pesanError(err);
     bisaEdit.value = false;
+    toast.error(galat.value);
   } finally {
     memuat.value = false;
   }
@@ -661,6 +898,16 @@ async function arahkanKeErrorPertama() {
   kontrol?.focus({ preventScroll: true });
 }
 
+const pakaiWaSubmit = computed(() => {
+  if (modeEdit.value) return false;
+  if (tipe.value === "kolektif" && jalurKolektif.value.length > 0) {
+    if (jalurKolektif.value.length > 1) return false;
+    const g = jalurKolektif.value[0];
+    return Boolean(g.penerima && g.status !== "menunggu_hrd");
+  }
+  return !auth.profil?.atasan_bermasalah && !auth.profil?.langsung_hrd;
+});
+
 async function kirim() {
   if (!formLengkap.value) {
     cobaKirim.value = true;
@@ -668,18 +915,20 @@ async function kirim() {
     return;
   }
 
+  const tabWa = pakaiWaSubmit.value ? siapkanTabWhatsapp() : null;
   memuat.value = true;
   gagal.value = false;
   sukses.value = "";
   tiketTerakhir.value = "";
   waUrl.value = "";
+  hasilPecah.value = [];
   try {
     const jenisNama = daftarJenis.value.find((j) => j.id === form.jenis_id)?.nama || "";
-    const ketNama = daftarKeterangan.find((k) => k.nilai === form.keterangan)?.label || "";
     const rentangTgl =
       tipe.value === "kolektif" || !form.tanggal2 || form.tanggal2 === form.tanggal
         ? form.tanggal
         : `${form.tanggal} s.d. ${form.tanggal2}`;
+    const adaLampiran = lampiranList.value.length > 0;
 
     const body: Record<string, unknown> = {
       tipe: tipe.value,
@@ -688,11 +937,10 @@ async function kirim() {
       tanggal2: tipe.value === "kolektif" ? form.tanggal : form.tanggal2 || form.tanggal,
       jam: form.jam || "00:00:00",
       jam2: form.jam2 || "00:00:00",
-      keterangan: form.keterangan,
       alasan: form.alasan,
+      lampiran_ids: lampiranList.value.map((x) => x.id),
     };
     if (tipe.value === "kolektif") body.niks = dipilih.value.map((d) => d.nik);
-    if (form.keterangan === 0 && form.lampiran_id) body.lampiran_id = form.lampiran_id;
     if (konfirmasiDuplikat.value) body.konfirmasi_duplikat = true;
 
     const { data } = modeEdit.value
@@ -708,72 +956,212 @@ async function kirim() {
     konfirmasiDuplikat.value = false;
 
     if (modeEdit.value) {
+      if (tabWa && !tabWa.closed) tabWa.close();
+      toast.success(data.message || "Pengajuan izin berhasil diperbarui.", 4500);
       router.push({ name: "tracking-detail", params: { jenis: "ijin", tiket: tiketEdit.value } });
       return;
     }
 
-    const statusAwal = String(data.data?.status || "menunggu_atasan");
-    const penerimaNama =
-      statusAwal === "menunggu_manager"
-        ? auth.profil?.manager_nama
-        : auth.profil?.atasan_nama;
-    const penerimaJenkel =
-      statusAwal === "menunggu_manager"
-        ? auth.profil?.manager_jenkel
-        : auth.profil?.atasan_jenkel;
+    const tiketList = Array.isArray(data.data?.tiket_list) ? data.data.tiket_list : [];
+    if (tiketList.length > 1) {
+      if (tabWa && !tabWa.closed) tabWa.close();
+      hasilPecah.value = tiketList.map((t: any) => {
+        const st = String(t.status || "menunggu_atasan");
+        const p = t.penerima || null;
+        const tanpaApprover = st === "menunggu_atasan" && !t.approver_nik;
+        const langsungHrd = st === "menunggu_hrd";
+        const pLabel = p
+          ? labelTujuanWa(p.is_manager ? "Manager" : p.jabatan || "Atasan", p.nama, p.jenkel) || formatNama(p.nama)
+          : "";
+        const url =
+          !tanpaApprover && !langsungHrd && p
+            ? buatUrlWhatsapp({
+                jenis: "Izin",
+                tiket: t.tiket,
+                tipe: tipe.value,
+                status: st,
+                pengajuNama: auth.profil?.nama,
+                pengajuNik: auth.profil?.nik,
+                penerimaNama: p.nama,
+                penerimaJenkel: p.jenkel ?? null,
+                tanggal: rentangTgl,
+                jenisIzin: jenisNama,
+                alasan: form.alasan.trim(),
+                jumlahKaryawan: Number(t.jumlah_karyawan || 1),
+                adaLampiran,
+              })
+            : "";
+        return {
+          tiket: String(t.tiket),
+          status: st,
+          status_label: String(t.status_label || st),
+          jumlah_karyawan: Number(t.jumlah_karyawan || 1),
+          auto_acc_count: Number(t.auto_acc_count || 0),
+          penerima_label: pLabel,
+          tanpa_approver: tanpaApprover,
+          peringatan_atasan: String(t.peringatan_atasan || ""),
+          wa_url: url,
+        };
+      });
+      toast.success(data.message || `${tiketList.length} pengajuan izin berhasil dibuat.`, 6500);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      const statusAwal = String(data.data?.status || "menunggu_atasan");
+      const penerima = data.data?.penerima || null;
+      const tanpaApprover = statusAwal === "menunggu_atasan" && !data.data?.approver_nik;
+      const langsungHrd = statusAwal === "menunggu_hrd";
+      if (tanpaApprover) {
+        if (tabWa && !tabWa.closed) tabWa.close();
+        waUrl.value = "";
+        const ketAtasan =
+          data.data?.peringatan_atasan ||
+          "Atasan langsung belum diatur/tidak aktif. Mohon minta HRD mengatur atasan langsung Anda.";
+        toast.warning(
+          `Pengajuan izin ${tiket} berhasil disimpan, namun belum diteruskan otomatis. ${ketAtasan}`,
+          7500,
+          [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } }]
+        );
+      } else if (langsungHrd) {
+        if (tabWa && !tabWa.closed) tabWa.close();
+        waUrl.value = "";
+        toast.success(
+          data.message || `Pengajuan izin ${tiket} berhasil dikirim dan langsung menunggu persetujuan HRD.`,
+          6000,
+          [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } }]
+        );
+      } else {
+        const penerimaNama =
+          penerima?.nama ||
+          (statusAwal === "menunggu_manager" ? auth.profil?.manager_nama : auth.profil?.atasan_nama);
+        const penerimaJenkel =
+          penerima?.jenkel ??
+          (statusAwal === "menunggu_manager" ? auth.profil?.manager_jenkel : auth.profil?.atasan_jenkel);
 
-    waUrl.value = buatUrlWhatsapp({
-      jenis: "Izin",
-      tiket,
-      tipe: tipe.value,
-      status: statusAwal,
-      pengajuNama: auth.profil?.nama,
-      pengajuNik: auth.profil?.nik,
-      penerimaNama,
-      penerimaJenkel,
-      tanggal: rentangTgl,
-      jenisIzin: jenisNama,
-      keterangan: ketNama,
-      alasan: form.alasan.trim(),
-      jumlahKaryawan: tipe.value === "kolektif" ? dipilih.value.length : 1,
-      adaLampiran: form.keterangan === 0 && !!(form.lampiran_id || namaLampiran.value),
-    });
-    window.open(waUrl.value, "_blank", "noopener");
+        waUrl.value = buatUrlWhatsapp({
+          jenis: "Izin",
+          tiket,
+          tipe: tipe.value,
+          status: statusAwal,
+          pengajuNama: auth.profil?.nama,
+          pengajuNik: auth.profil?.nik,
+          penerimaNama,
+          penerimaJenkel,
+          tanggal: rentangTgl,
+          jenisIzin: jenisNama,
+          alasan: form.alasan.trim(),
+          jumlahKaryawan: Number(data.data?.jumlah_karyawan || (tipe.value === "kolektif" ? dipilih.value.length : 1)),
+          adaLampiran,
+        });
+        arahkanTabWhatsapp(tabWa, waUrl.value);
+        toast.success(data.message || "Pengajuan izin berhasil dikirim.", 6000, [
+          { label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } },
+          { label: "Buka WhatsApp", href: waUrl.value },
+        ]);
+      }
+    }
     form.jenis_id = 0;
-    form.tanggal = "";
+    form.tanggal = tanggalHariIni();
     form.tanggal2 = "";
     form.jam = "";
     form.jam2 = "";
-    form.keterangan = -1;
     form.alasan = "";
     cobaKirim.value = false;
-    form.lampiran_id = 0;
-    namaLampiran.value = "";
-    pratinjauLampiran.value = "";
+    hapusLampiran();
     dipilih.value = [];
-    filter.pabrik = "";
-    filter.departemen = "";
-    filter.jabatan = "";
-    filter.bagian = "";
+    jalurKolektif.value = [];
+    terapkanFilterKunci();
+    if (tipe.value === "kolektif") void muatBertingkat();
   } catch (err: any) {
+    if (tabWa && !tabWa.closed) tabWa.close();
     waUrl.value = "";
     sukses.value = "";
     gagal.value = true;
     galat.value = pesanError(err);
     perluKonfirmasi.value = /konfirmasi_duplikat/i.test(galat.value);
+    if (perluKonfirmasi.value) toast.warning(galat.value, 5500);
+    else toast.error(galat.value);
   } finally {
     memuat.value = false;
   }
 }
 
 onMounted(async () => {
-  await muatJenis();
-  await muatMaster();
-  if (modeEdit.value) await muatEdit();
-  if (tipe.value === "kolektif") await muatBertingkat();
+  terapkanFilterKunci();
+  await Promise.all([muatJenis(), muatMaster(), modeEdit.value ? muatEdit() : Promise.resolve()]);
+  if (tipe.value === "kolektif") {
+    try { await muatBertingkat(); } catch { /* abaikan */ }
+  }
+});
+
+watch(tiketEdit, (v) => {
+  if (v) void muatEdit();
 });
 
 onUnmounted(() => {
-  if (pratinjauLampiran.value) URL.revokeObjectURL(pratinjauLampiran.value);
+  hapusLampiran();
 });
 </script>
+
+<style scoped>
+.lampiran-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.lampiran-thumb {
+  position: relative;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-subtle);
+}
+.lampiran-thumb img {
+  display: block;
+  width: 100%;
+  height: 86px;
+  object-fit: cover;
+}
+.lampiran-thumb-meta {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 7px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+.lampiran-thumb-nama {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.lampiran-thumb-meta small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.lampiran-thumb-hapus {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), transform 140ms var(--ease-spring);
+}
+.lampiran-thumb-hapus:hover {
+  background: var(--danger, #dc2626);
+  transform: scale(1.08);
+}
+.lampiran-thumb-hapus:active {
+  transform: scale(0.92);
+}
+</style>

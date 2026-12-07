@@ -11,7 +11,34 @@
         <span class="toast-badge" aria-hidden="true">
           <Icon :name="iconFor(item.type)" size="sm" />
         </span>
-        <span class="toast-msg">{{ item.message }}</span>
+        <div class="toast-body">
+          <span class="toast-msg">{{ item.message }}</span>
+          <div v-if="item.actions?.length" class="toast-actions">
+            <template v-for="(aksi, idx) in item.actions" :key="idx">
+              <span v-if="idx > 0" class="toast-sep" aria-hidden="true">·</span>
+              <router-link
+                v-if="aksi.to"
+                :to="aksi.to"
+                class="toast-link"
+                @click="remove(item.id)"
+              >
+                <span>{{ aksi.label }}</span>
+                <Icon name="external-link" size="sm" class="toast-link-arrow" />
+              </router-link>
+              <a
+                v-else-if="aksi.href"
+                :href="aksi.href"
+                target="_blank"
+                rel="noopener"
+                class="toast-link"
+                @click="remove(item.id)"
+              >
+                <span>{{ aksi.label }}</span>
+                <Icon name="external-link" size="sm" class="toast-link-arrow" />
+              </a>
+            </template>
+          </div>
+        </div>
         <button
           type="button"
           class="toast-close"
@@ -45,7 +72,7 @@ function iconFor(type: ToastType): string {
   top: calc(16px + env(safe-area-inset-top));
   right: 16px;
   left: 16px;
-  z-index: 120;
+  z-index: 200;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -116,11 +143,49 @@ function iconFor(type: ToastType): string {
   color: var(--brand-soft-text);
 }
 
-.toast-msg {
+.toast-body {
   flex: 1;
   min-width: 0;
-  line-height: 1.4;
   padding: 6px 0;
+}
+
+.toast-msg {
+  display: block;
+  line-height: 1.4;
+}
+
+.toast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+
+.toast-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--brand);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.toast-link-arrow {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  transition: transform var(--transition-fast);
+}
+
+.toast-link:hover .toast-link-arrow {
+  transform: translate(1.5px, -1.5px);
+}
+
+.toast-sep {
+  color: var(--text-muted);
 }
 
 .toast-close {

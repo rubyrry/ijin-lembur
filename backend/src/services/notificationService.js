@@ -1,27 +1,24 @@
 import { JENIS, STATUS_LABEL } from '../helpers/approvalConfig.js'
+import { daftarBawahanRantai, isJabatanManager, labelTahapDinamis } from '../helpers/rantaiAtasan.js'
 
 /**
  * Notifikasi TURUNAN (derived) tanpa tabel baru.
  *
  * Sumber:
- *   1. Header pengajuan berstatus menunggu_atasan / menunggu_manager
- *      → notifikasi + badge untuk atasan/manager yang bertanggung jawab.
- *   2. Baris `tpengajuan_approval` (jejak keputusan Hari 2)
- *      → notifikasi untuk pengaju dan SETIAP NIK yang terdaftar pada tiket.
- *
- * Deduplikasi: satu item per (jenis, tiket, tahap, hasil). Partial approval
- * berulang pada tahap yang sama digabung, sehingga tidak ada notifikasi ganda.
- * Batas umur: hanya notifikasi 30 hari terakhir yang dikirim (dan dihitung
- * dalam badge). Status "sudah dibaca" TIDAK disimpan di database; frontend
- * menyimpan daftar id notifikasi yang sudah dibuka di localStorage. Ini bukan
- * real-time — frontend melakukan polling 30 detik.
+ *   1. Header pengajuan yang sedang menunggu giliran user (`approver_nik = nik`)
+ *      -> notifikasi + badge untuk atasan (tingkat 1..N) atau manager.
+ *   2. Baris `tpengajuan_approval`
+ *      -> notifikasi untuk pengaju & semua NIK terdaftar, serta seluruh atasan/manager
+ *         pada rantai saat HRD menyetujui/menolak langsung.
+ *   3. Jejak ubah data HRD (`*_hrd_ubah_pada`)
+ *      -> notifikasi untuk pengaju, peserta, dan seluruh atasan/manager pada rantai.
  */
 
 const LABEL_TAHAP = { atasan: 'Atasan', manager: 'Manager', hrd: 'HRD' }
-const TAHAP_URUT = { atasan: 1, manager: 2, hrd: 3 }
+const TAHAP_URUT = { atasan: 1, manager: 50, hrd: 99 }
 
 function labelTahap(t) {
-    return LABEL_TAHAP[t] || t
+    return LABEL_TAHAP[t] || labelTahapDinamis(t)
 }
 
 function inClause(values) {
@@ -38,22 +35,17 @@ async function petaNama(conn, nilai) {
     return new Map(rows.map((r) => [String(r.nik), r.nama]))
 }
 
-/** Item pengajuan yang masih menunggu keputusan user (atasan/manager). */
+/** Item pengajuan yang masih menunggu giliran user (atasan tingkat 1..N / manager). */
 async function itemPending(conn, { peran, nik, cfg }) {
     const status = peran === 'atasan' ? cfg.statusAwal : cfg.statusSetelahAtasan
-    const syarat =
-        peran === 'atasan'
-            ? 'k.kar_nik_atasan = ?'
-            : `p.manager = ? AND h.\`${cfg.statusAtasan}\` = 1`
+    const nikStr = String(nik)
 
     const [cnt] = await conn.query(
         `SELECT COUNT(*) AS c
          FROM \`${cfg.header}\` h
-         INNER JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
-         ${peran === 'manager' ? 'INNER JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode' : ''}
-         WHERE h.\`${cfg.status}\` = ? AND ${syarat}
-            AND ${cfg.tanggalBuat} >= DATE_SUB(NOW(), INTERVAL 30 DAY)`,
-        [status, String(nik)]
+         WHERE h.\`${cfg.status}\` = ? AND h.\`${cfg.approverNik}\` = ?
+           AND h.\`${cfg.tanggalBuat}\` >= DATE_SUB(NOW(), INTERVAL 30 DAY)`,
+        [status, nikStr]
     )
 
     const tanggalSelect =
@@ -65,52 +57,80 @@ async function itemPending(conn, { peran, nik, cfg }) {
     const [rows] = await conn.query(
         `SELECT h.\`${cfg.tiket}\` AS tiket, h.\`${cfg.pengaju}\` AS pengaju_nik,
                 h.\`${cfg.tanggalBuat}\` AS tanggal_buat, h.\`${cfg.status}\` AS status,
+                h.\`${cfg.approverLevel}\` AS approver_level,
                 ${tanggalSelect}, k.kar_nama AS pengaju_nama,
-                p.manager AS manager_nik,
-                (SELECT COUNT(*) FROM \`${cfg.dtl}\` d WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS jumlah_karyawan
+                (SELECT COUNT(DISTINCT d.\`${cfg.nik}\`) FROM \`${cfg.dtl}\` d WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS jumlah_karyawan
          FROM \`${cfg.header}\` h
          INNER JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
-         ${peran === 'manager' ? 'INNER JOIN' : 'LEFT JOIN'} tpabrik p ON p.pab_kode = k.kar_pab_kode
-         WHERE h.\`${cfg.status}\` = ? AND ${syarat}
-         AND ${cfg.tanggalBuat} >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-          ORDER BY h.\`${cfg.tanggalBuat}\` DESC
+         WHERE h.\`${cfg.status}\` = ? AND h.\`${cfg.approverNik}\` = ?
+           AND h.\`${cfg.tanggalBuat}\` >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+         ORDER BY h.\`${cfg.tanggalBuat}\` DESC
          LIMIT 30`,
-        [status, String(nik)]
+        [status, nikStr]
     )
 
-    const items = rows.map((r) => {
-        const atasanSekaligusManager =
-            peran === 'atasan' && String(r.manager_nik || '').trim() === String(nik)
-        const peranLabel = atasanSekaligusManager ? 'Atasan / Manager' : labelTahap(peran)
-        return {
-            id: `pending:${peran}:${cfg.key}:${r.tiket}`,
-            kategori: 'pending',
-            peran,
-            peran_label: peranLabel,
-            atasan_sekaligus_manager: atasanSekaligusManager,
-            jenis: cfg.key,
-            jenis_label: cfg.label,
-            tiket: r.tiket,
-            status: r.status,
-            status_label: STATUS_LABEL[r.status] || r.status,
-            judul: `Pengajuan ${cfg.label} menunggu persetujuan Anda sebagai ${peranLabel}`,
-            pesan: `${r.pengaju_nama || r.pengaju_nik} · ${Number(r.jumlah_karyawan)} karyawan`,
-            pengaju_nik: r.pengaju_nik,
-            pengaju_nama: r.pengaju_nama,
-            jumlah_karyawan: Number(r.jumlah_karyawan),
-            tanggal_mulai: r.tanggal_mulai ? String(r.tanggal_mulai).slice(0, 10) : null,
-            tanggal_akhir: r.tanggal_akhir ? String(r.tanggal_akhir).slice(0, 10) : null,
-            pada: r.tanggal_buat,
-            untuk: 'approver',
-            tautan: `/approval/${peran}/${cfg.key}/${r.tiket}`,
-        }
-    })
+    const peranLabel = peran === 'manager' ? 'Manager' : 'Atasan'
+    const items = rows.map((r) => ({
+        id: `pending:${peran}:${cfg.key}:${r.tiket}:${r.approver_level || 1}`,
+        kategori: 'pending',
+        peran,
+        peran_label: peranLabel,
+        approver_level: Number(r.approver_level || 1),
+        jenis: cfg.key,
+        jenis_label: cfg.label,
+        tiket: r.tiket,
+        status: r.status,
+        status_label: STATUS_LABEL[r.status] || r.status,
+        judul: `Pengajuan ${cfg.label} menunggu persetujuan Anda sebagai ${peranLabel}`,
+        pesan: `${r.pengaju_nama || r.pengaju_nik} · ${Number(r.jumlah_karyawan)} karyawan`,
+        pengaju_nik: r.pengaju_nik,
+        pengaju_nama: r.pengaju_nama,
+        jumlah_karyawan: Number(r.jumlah_karyawan),
+        tanggal_mulai: r.tanggal_mulai ? String(r.tanggal_mulai).slice(0, 10) : null,
+        tanggal_akhir: r.tanggal_akhir ? String(r.tanggal_akhir).slice(0, 10) : null,
+        pada: r.tanggal_buat,
+        untuk: 'approver',
+        tautan: `/approval/${peran}/${cfg.key}/${r.tiket}`,
+    }))
 
     return { jumlah: Number(cnt[0].c || 0), items }
 }
 
-/** Item keputusan untuk pengaju & semua NIK yang terdaftar. */
-async function itemKeputusan(conn, { nik, cfg }) {
+function peranPenerimaRantai(r, nik, isMgrUser) {
+    const n = String(nik)
+    if (String(r.pengaju_nik) === n) return 'pengaju'
+    if (Number(r.adalah_peserta) === 1) return 'peserta'
+    return isMgrUser ? 'manager' : 'atasan'
+}
+
+/** Item keputusan untuk pengaju, semua NIK terdaftar, serta seluruh rantai atasan/manager saat HRD bypass. */
+async function itemKeputusan(conn, { nik, cfg, bawahanList, isMgrUser }) {
+    const nikStr = String(nik)
+    const bawahanCond = bawahanList.length
+        ? `h.\`${cfg.pengaju}\` IN (${inClause(bawahanList)})`
+        : '0 = 1'
+    const pengajuMgrSql =
+        "(UPPER(COALESCE(k.kar_jab_kode, '')) IN ('MGR', 'DIR') OR UPPER(COALESCE(jb.jab_nama, '')) LIKE '%MANAGER%' OR UPPER(COALESCE(jb.jab_nama, '')) LIKE '%DIREKTUR%')"
+    const adaAtasanSql = `EXISTS (SELECT 1 FROM tpengajuan_approval pa0
+        WHERE pa0.pa_jenis = ? AND pa0.pa_tiket = a.pa_tiket
+          AND (pa0.pa_tahap = 'atasan' OR pa0.pa_tahap LIKE 'atasan_%')
+          AND pa0.pa_status = 1)`
+    const adaManagerSql = `EXISTS (SELECT 1 FROM tpengajuan_approval pm
+        WHERE pm.pa_jenis = ? AND pm.pa_tiket = a.pa_tiket
+          AND pm.pa_tahap = 'manager' AND pm.pa_status = 1)`
+    const params = [
+        cfg.key,
+        cfg.key,
+        nikStr,
+        cfg.key,
+        nikStr,
+        nikStr,
+        cfg.key,
+        ...bawahanList,
+        cfg.key,
+        nikStr,
+    ]
+
     const [rows] = await conn.query(
         `SELECT a.pa_tiket AS tiket, a.pa_tahap AS tahap, a.pa_status AS status,
                 MAX(a.pa_pada) AS pada,
@@ -120,20 +140,33 @@ async function itemKeputusan(conn, { nik, cfg }) {
                 GROUP_CONCAT(DISTINCT a.pa_by ORDER BY a.pa_by SEPARATOR ',') AS oleh,
                 h.\`${cfg.pengaju}\` AS pengaju_nik,
                 h.\`${cfg.status}\` AS status_header,
-                k.kar_nama AS pengaju_nama
+                k.kar_nama AS pengaju_nama,
+                ${pengajuMgrSql} AS pengaju_manager,
+                ${adaAtasanSql} AS ada_atasan,
+                ${adaManagerSql} AS ada_manager,
+                EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
+                        WHERE d.\`${cfg.tiket}\` = a.pa_tiket AND d.\`${cfg.nik}\` = ?) AS adalah_peserta
          FROM tpengajuan_approval a
          INNER JOIN \`${cfg.header}\` h ON h.\`${cfg.tiket}\` = a.pa_tiket
          LEFT JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
+         LEFT JOIN tjabatan jb ON jb.jab_kode = k.kar_jab_kode
          WHERE a.pa_jenis = ?
            AND a.pa_pada >= DATE_SUB(NOW(), INTERVAL 30 DAY)
            AND (h.\`${cfg.pengaju}\` = ?
                 OR EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
-                           WHERE d.\`${cfg.tiket}\` = a.pa_tiket AND d.\`${cfg.nik}\` = ?))
+                           WHERE d.\`${cfg.tiket}\` = a.pa_tiket AND d.\`${cfg.nik}\` = ?)
+                OR (a.pa_tahap = 'hrd'
+                    AND NOT ${pengajuMgrSql}
+                    AND NOT ${adaManagerSql}
+                    AND (${bawahanCond}
+                         OR EXISTS (SELECT 1 FROM tpengajuan_approval ap
+                                    WHERE ap.pa_jenis = ? AND ap.pa_tiket = a.pa_tiket AND ap.pa_by = ?))))
          GROUP BY a.pa_jenis, a.pa_tiket, a.pa_tahap, a.pa_status,
-                  h.\`${cfg.pengaju}\`, h.\`${cfg.status}\`, k.kar_nama
+                  h.\`${cfg.pengaju}\`, h.\`${cfg.status}\`,
+                  k.kar_nama, k.kar_jab_kode, jb.jab_nama
          ORDER BY pada DESC
          LIMIT 40`,
-        [cfg.key, String(nik), String(nik)]
+        params
     )
     if (rows.length === 0) return []
 
@@ -148,7 +181,16 @@ async function itemKeputusan(conn, { nik, cfg }) {
             .filter(Boolean)
             .map((x) => nama.get(String(x)) || String(x))
         const oleh = olehList.join(', ') || 'HRD'
-        const untuk = String(r.pengaju_nik) === String(nik) ? 'pengaju' : 'peserta'
+        const untuk = peranPenerimaRantai(r, nikStr, isMgrUser)
+        const pengajuMgr = Number(r.pengaju_manager) === 1
+        const lewatiAtasan = !pengajuMgr && Number(r.ada_atasan) !== 1
+        const lewatiManager = !pengajuMgr && Number(r.ada_manager) !== 1
+        const langsungHrd = String(r.tahap) === 'hrd' && lewatiManager
+        const tanpaTahap = !langsungHrd
+            ? null
+            : lewatiAtasan
+                ? 'Atasan/Manager'
+                : 'Manager'
 
         let nomorDokumen = null
         if (Number(r.status_header) === 1 || String(r.tahap) === 'hrd') {
@@ -168,9 +210,11 @@ async function itemKeputusan(conn, { nik, cfg }) {
         const alasanBersih = String(r.alasan || '').replace(/^[12]\.\s*/, '').trim()
         const catatanBersih = String(r.catatan || '').replace(/^[12]\.\s*/, '').trim()
 
-        let pesan = setuju
-            ? `Disetujui oleh ${oleh}.`
-            : `Ditolak oleh ${oleh}.`
+        let pesan = langsungHrd
+            ? `${setuju ? 'Disetujui' : 'Ditolak'} langsung oleh ${oleh} (tanpa melalui ${tanpaTahap}).`
+            : setuju
+                ? `Disetujui oleh ${oleh}.`
+                : `Ditolak oleh ${oleh}.`
         if (!setuju) {
             if (alasanBersih) pesan += ` Alasan: ${alasanBersih}.`
             if (catatanBersih) pesan += ` Catatan: ${catatanBersih}`
@@ -180,14 +224,18 @@ async function itemKeputusan(conn, { nik, cfg }) {
             pesan += ` Catatan: ${catatanBersih}`
         }
 
-        const judul = setuju
-            ? `${tahap} menyetujui pengajuan ${cfg.label}`
-            : `${tahap} menolak pengajuan ${cfg.label}`
+        const judul = langsungHrd
+            ? `HRD ${setuju ? 'menyetujui' : 'menolak'} langsung pengajuan ${cfg.label}`
+            : setuju
+                ? `${tahap} menyetujui pengajuan ${cfg.label}`
+                : `${tahap} menolak pengajuan ${cfg.label}`
 
         items.push({
             id: `keputusan:${cfg.key}:${r.tiket}:${r.tahap}:${r.status}`,
             kategori: 'keputusan',
             peran: r.tahap,
+            langsung_hrd: langsungHrd,
+            tanpa_tahap: tanpaTahap,
             jenis: cfg.key,
             jenis_label: cfg.label,
             tiket: r.tiket,
@@ -210,16 +258,96 @@ async function itemKeputusan(conn, { nik, cfg }) {
     return items
 }
 
+/** Item perubahan/verifikasi data oleh HRD untuk pengaju, peserta, dan seluruh rantai atasan/manager. */
+async function itemUbahHrd(conn, { nik, cfg, bawahanList, isMgrUser }) {
+    const nikStr = String(nik)
+    const bawahanCond = bawahanList.length
+        ? `h.\`${cfg.pengaju}\` IN (${inClause(bawahanList)})`
+        : '0 = 1'
+    let rows
+    try {
+        ;[rows] = await conn.query(
+            `SELECT h.\`${cfg.tiket}\` AS tiket,
+                    h.\`${cfg.pengaju}\` AS pengaju_nik,
+                    h.\`${cfg.hrdUbahBy}\` AS oleh,
+                    DATE_FORMAT(h.\`${cfg.hrdUbahPada}\`, '%Y-%m-%d %H:%i:%s') AS pada,
+                    h.\`${cfg.hrdUbahRingkasan}\` AS ringkasan,
+                    k.kar_nama AS pengaju_nama,
+                    EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
+                            WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\` AND d.\`${cfg.nik}\` = ?) AS adalah_peserta
+             FROM \`${cfg.header}\` h
+             LEFT JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
+             WHERE h.\`${cfg.hrdUbahPada}\` IS NOT NULL
+               AND h.\`${cfg.hrdUbahPada}\` >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+               AND (h.\`${cfg.pengaju}\` = ?
+                    OR EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
+                               WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\` AND d.\`${cfg.nik}\` = ?)
+                    OR h.\`${cfg.approverNik}\` = ?
+                    OR ${bawahanCond}
+                    OR EXISTS (SELECT 1 FROM tpengajuan_approval ap
+                               WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\` AND ap.pa_by = ?))
+             ORDER BY h.\`${cfg.hrdUbahPada}\` DESC
+             LIMIT 30`,
+            [nikStr, nikStr, nikStr, nikStr, ...bawahanList, cfg.key, nikStr]
+        )
+    } catch (err) {
+        if (err?.code === 'ER_BAD_FIELD_ERROR') return []
+        throw err
+    }
+    if (rows.length === 0) return []
+
+    const nama = await petaNama(conn, rows.map((r) => r.oleh))
+
+    return rows.map((r) => {
+        const olehRaw = String(r.oleh || '').trim()
+        const oleh = nama.get(olehRaw) || olehRaw || 'HRD'
+        const ringkasan = String(r.ringkasan || '').trim()
+        const untuk = peranPenerimaRantai(r, nikStr, isMgrUser)
+        return {
+            id: `hrd-ubah:${cfg.key}:${r.tiket}:${r.pada}`,
+            kategori: 'verifikasi_hrd',
+            peran: 'hrd',
+            jenis: cfg.key,
+            jenis_label: cfg.label,
+            tiket: r.tiket,
+            status: 'diubah_hrd',
+            status_label: 'Diperbarui HRD',
+            judul: `HRD memperbarui data pengajuan ${cfg.label}`,
+            pesan: ringkasan
+                ? `Diperbarui oleh ${oleh}. ${ringkasan}`
+                : `Data pengajuan diverifikasi/diperbarui oleh ${oleh}.`,
+            oleh,
+            ringkasan: ringkasan || null,
+            pengaju_nik: r.pengaju_nik,
+            pengaju_nama: r.pengaju_nama,
+            pada: r.pada,
+            untuk,
+            tautan: `/riwayat/pengajuan/${cfg.key}/${r.tiket}`,
+        }
+    })
+}
+
 export async function daftarNotifikasi(conn, { nik }) {
     const nikLogin = String(nik || '')
-    const [roleRows] = await conn.query(
-        `SELECT
-            EXISTS(SELECT 1 FROM tkaryawan WHERE kar_nik_atasan = ? AND kar_status_aktif = 1) AS atasan,
-            EXISTS(SELECT 1 FROM tpabrik WHERE manager = ?) AS manager`,
-        [nikLogin, nikLogin]
-    )
-    const punyaAtasan = Number(roleRows[0]?.atasan) === 1
-    const punyaManager = Number(roleRows[0]?.manager) === 1
+    const [[userRows], [subRows], bawahanList] = await Promise.all([
+        conn.query(
+            `SELECT k.kar_jab_kode AS jab_kode, j.jab_nama AS jab_nama
+             FROM tkaryawan k
+             LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
+             WHERE k.kar_Nik = ? LIMIT 1`,
+            [nikLogin]
+        ),
+        conn.query(
+            'SELECT 1 FROM tkaryawan WHERE kar_nik_atasan = ? AND kar_status_aktif = 1 LIMIT 1',
+            [nikLogin]
+        ),
+        daftarBawahanRantai(conn, nikLogin),
+    ])
+
+    const isMgrUser = isJabatanManager(userRows[0])
+    const punyaBawahan = subRows.length > 0 || bawahanList.length > 0
+    const punyaAtasan = punyaBawahan && !isMgrUser
+    const punyaManager = punyaBawahan && isMgrUser
 
     const badge = { atasan: 0, manager: 0, total: 0 }
     const items = []
@@ -241,10 +369,10 @@ export async function daftarNotifikasi(conn, { nik }) {
     badge.total = badge.atasan + badge.manager
 
     for (const key of ['ijin', 'lembur']) {
-        items.push(...(await itemKeputusan(conn, { nik: nikLogin, cfg: JENIS[key] })))
+        items.push(...(await itemKeputusan(conn, { nik: nikLogin, cfg: JENIS[key], bawahanList, isMgrUser })))
+        items.push(...(await itemUbahHrd(conn, { nik: nikLogin, cfg: JENIS[key], bawahanList, isMgrUser })))
     }
 
-    // Urutkan terbaru dulu; pending memakai tanggal_buat sebagai `pada`.
     items.sort((a, b) => String(b.pada || '').localeCompare(String(a.pada || '')))
 
     return {
@@ -260,5 +388,4 @@ export async function daftarNotifikasi(conn, { nik }) {
     }
 }
 
-/** Ekspor untuk pengujian/ekspektasi UI. */
 export { TAHAP_URUT }

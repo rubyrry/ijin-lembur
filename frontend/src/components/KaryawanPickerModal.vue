@@ -61,11 +61,16 @@
                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
               </svg>
               <input
-                ref="inputCariEl"
-                v-model="kataKunci"
+                :value="kataKunci"
                 type="text"
+                inputmode="search"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
                 class="kp-search-input"
                 placeholder="Cari NIK, nama, jabatan, atau bagian..."
+                @input="kataKunci = ($event.target as HTMLInputElement).value"
               />
               <button
                 v-if="kataKunci"
@@ -152,7 +157,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import api, { pesanError } from "@/api/axios";
 import { formatNama } from "@/utils/periode";
 
@@ -196,8 +201,8 @@ const galat = ref("");
 const kataKunci = ref("");
 const semuaKaryawan = ref<KaryawanPickerItem[]>([]);
 const draftMap = ref<Map<string, KaryawanPickerItem>>(new Map());
-const inputCariEl = ref<HTMLInputElement | null>(null);
 let kunciMuatTerakhir = "";
+let punyaStateHistory = false;
 
 const tersaring = computed(() => {
   const q = kataKunci.value.trim().toLowerCase();
@@ -249,18 +254,31 @@ async function buka() {
   }
   draftMap.value = baru;
   kataKunci.value = "";
-  terbuka.value = true;
+  if (!terbuka.value) {
+    terbuka.value = true;
+    if (!punyaStateHistory) {
+      window.history.pushState(
+        { ...(window.history.state || {}), _kpModal: true },
+        "",
+        window.location.href
+      );
+      punyaStateHistory = true;
+    }
+  }
 
   const kunci = [props.pabrik, props.departemen, props.jabatan, props.bagian].join("|");
   if (kunci !== kunciMuatTerakhir || semuaKaryawan.value.length === 0) {
     await muat();
   }
-  await nextTick();
-  inputCariEl.value?.focus({ preventScroll: true });
 }
 
 function tutup() {
+  if (!terbuka.value) return;
   terbuka.value = false;
+  if (punyaStateHistory) {
+    punyaStateHistory = false;
+    window.history.back();
+  }
 }
 
 function toggle(k: KaryawanPickerItem) {
@@ -288,6 +306,12 @@ function kosongkanTersaring() {
 
 function simpan() {
   emit("confirm", [...draftMap.value.values()]);
+  tutup();
+}
+
+function onPopState() {
+  if (!terbuka.value) return;
+  punyaStateHistory = false;
   terbuka.value = false;
 }
 
@@ -295,8 +319,14 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === "Escape" && terbuka.value) tutup();
 }
 
-onMounted(() => document.addEventListener("keydown", onKeydown));
-onUnmounted(() => document.removeEventListener("keydown", onKeydown));
+onMounted(() => {
+  document.addEventListener("keydown", onKeydown);
+  window.addEventListener("popstate", onPopState);
+});
+onUnmounted(() => {
+  document.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("popstate", onPopState);
+});
 </script>
 
 <style scoped>

@@ -8,28 +8,58 @@
       <div class="profil-baris"><span class="k">Departemen</span><span class="v">{{ p?.departemen_nama || p?.departemen || "-" }}</span></div>
       <div class="profil-baris"><span class="k">Jabatan</span><span class="v">{{ p?.jabatan_nama || p?.jabatan || "-" }}</span></div>
       <div class="profil-baris"><span class="k">Bagian</span><span class="v">{{ p?.bagian || "-" }}</span></div>
-      <div v-if="atasanSamaManager" class="profil-baris">
-        <span class="k">Atasan / Manager</span>
-        <span class="v">{{ p?.atasan_nama || p?.atasan_nik }}</span>
+      <div v-if="p?.langsung_hrd" class="profil-baris">
+        <span class="k">Alur Persetujuan</span>
+        <span class="v">Langsung ke HRD</span>
       </div>
       <template v-else>
-        <div v-if="tampilAtasan" class="profil-baris">
-          <span class="k">Atasan</span>
-          <span class="v">{{ p?.atasan_nama || p?.atasan_nik }}</span>
+        <div class="profil-baris">
+          <span class="k">Atasan Langsung</span>
+          <span class="v">
+            <template v-if="p?.atasan_aktif && p?.atasan_nik">
+              {{ p.atasan_nama || p.atasan_nik }}
+              <span v-if="p.atasan_jabatan" class="meta"> ({{ p.atasan_jabatan }})</span>
+            </template>
+            <template v-else-if="p?.atasan_nik">
+              {{ p.atasan_nama || p.atasan_nik }} <span class="meta">(Tidak aktif)</span>
+            </template>
+            <template v-else>Belum diatur</template>
+          </span>
         </div>
-        <div v-if="tampilManager" class="profil-baris">
+        <div v-if="(p?.rantai_atasan?.length || 0) > 1" class="profil-baris">
+          <span class="k">Jenjang Persetujuan</span>
+          <span class="v">
+            {{ (p?.rantai_atasan || []).map((n) => `${n.nama}${n.jabatan ? ` (${n.jabatan})` : ""}`).join(" → ") }} → HRD
+          </span>
+        </div>
+        <div v-else-if="p?.manager_nik && p.manager_nik !== p.atasan_nik" class="profil-baris">
           <span class="k">Manager</span>
-          <span class="v">{{ p?.manager_nama || p?.manager_nik || "Belum diatur" }}</span>
+          <span class="v">{{ p.manager_nama || p.manager_nik }}</span>
         </div>
       </template>
-      <div class="profil-baris">
-        <span class="k">Role</span>
-        <span class="v">{{ auth.labelRole }}</span>
+      <div v-if="(p?.bawahan_langsung || 0) > 0 || (p?.total_bawahan || 0) > 0" class="profil-baris">
+        <span class="k">Bawahan</span>
+        <span class="v">
+          <template v-if="(p?.total_bawahan || 0) > (p?.bawahan_langsung || 0)">
+            {{ p?.bawahan_langsung }} langsung · {{ p?.total_bawahan }} total
+          </template>
+          <template v-else>
+            {{ p?.bawahan_langsung || p?.total_bawahan }} langsung
+          </template>
+        </span>
       </div>
     </div>
 
-    <div class="kartu">
+    <div v-if="p?.peringatan_atasan" class="notif notif-peringatan" role="alert" style="margin-bottom: 12px">
+      <strong>Perlu Pengaturan Atasan Langsung:</strong> {{ p.peringatan_atasan }}
+      Pengajuan izin/lembur tetap dapat dikirim, namun tidak dapat diteruskan ke tahap berikutnya sampai HRD mengatur atasan langsung (atau diproses langsung oleh HRD).
+    </div>
+
+    <div id="ganti-password" class="kartu">
       <div class="judul-bagian" style="margin-top:0">Ganti Password Mobile</div>
+      <div v-if="p?.masih_password_awal" class="notif notif-peringatan" role="alert">
+        Akun Anda masih memakai <strong>password awal (tahun lahir)</strong>. Segera ganti dengan password pribadi Anda.
+      </div>
       <Transition name="tab-fade">
         <div v-if="sukses" class="notif notif-sukses" role="status">{{ sukses }}</div>
       </Transition>
@@ -127,36 +157,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 import { pesanError } from "@/api/axios";
 import Icon from "@/components/Icons.vue";
 
 const auth = useAuthStore();
+const route = useRoute();
 const router = useRouter();
 const p = computed(() => auth.profil);
-const isManager = computed(() => {
-  const jab = String(p.value?.jabatan_nama || p.value?.jabatan || "").toUpperCase();
-  return (
-    auth.punyaRole("manager") ||
-    jab.includes("MANAGER") ||
-    (!!p.value?.manager_nik && p.value.manager_nik === p.value.nik)
-  );
-});
-const tampilAtasan = computed(
-  () => !!p.value?.atasan_nik && p.value.atasan_nik !== p.value.nik
-);
-const tampilManager = computed(
-  () => !isManager.value && p.value?.manager_nik !== p.value?.nik
-);
-const atasanSamaManager = computed(
-  () =>
-    tampilAtasan.value &&
-    tampilManager.value &&
-    !!p.value?.manager_nik &&
-    p.value.atasan_nik === p.value.manager_nik
-);
 
 function keluar() {
   auth.logout();
@@ -224,6 +234,13 @@ async function ganti() {
   }
 }
 
+onMounted(async () => {
+  if (route.hash === "#ganti-password") {
+    await nextTick();
+    document.getElementById("ganti-password")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+});
+
 onUnmounted(() => {
   window.clearTimeout(notifTimer);
 });
@@ -242,13 +259,14 @@ onUnmounted(() => {
 
 .pwd-eye {
   position: absolute;
-  right: 2px;
+  right: 5px;
   top: 50%;
   transform: translateY(-50%);
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: 7px;
   background: transparent;
   color: var(--text-muted);
   display: inline-flex;
@@ -261,5 +279,10 @@ onUnmounted(() => {
 .pwd-eye:hover {
   color: var(--brand-primary);
   background: var(--brand-soft);
+}
+
+.pwd-eye:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
 }
 </style>

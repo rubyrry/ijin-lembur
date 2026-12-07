@@ -15,38 +15,31 @@ r.get('/', async (req, res, next) => {
         const nik = req.user.nik
         const roles = await resolveRoles(nik)
 
-        // Jumlah pengajuan menunggu atasan: diajukan oleh bawahan langsung
-        // (kar_nik_atasan = nik) dan masih status menunggu_atasan.
+        // Jumlah pengajuan menunggu persetujuan pada giliran user saat ini (berjenjang).
         const [menungguAtasan] = await pool.query(
             `SELECT COUNT(*) AS c
-             FROM tpengajuan_ijin h
-             INNER JOIN tkaryawan k ON k.kar_Nik = h.pj_pengaju_nik
-             WHERE h.pj_status = 'menunggu_atasan' AND k.kar_nik_atasan = ?`,
+             FROM tpengajuan_ijin
+             WHERE pj_status = 'menunggu_atasan' AND pj_approver_nik = ?`,
             [nik]
         )
         const [menungguAtasanLembur] = await pool.query(
             `SELECT COUNT(*) AS c
-             FROM tpengajuan_lembur h
-             INNER JOIN tkaryawan k ON k.kar_Nik = h.pl_pengaju_nik
-             WHERE h.pl_status = 'menunggu_atasan' AND k.kar_nik_atasan = ?`,
+             FROM tpengajuan_lembur
+             WHERE pl_status = 'menunggu_atasan' AND pl_approver_nik = ?`,
             [nik]
         )
 
-        // Manager: pengajuan karyawan pada unit yang di-manage-nya.
+        // Manager: pengajuan yang gilirannya telah sampai di Manager ini.
         const [menungguManager] = await pool.query(
             `SELECT COUNT(*) AS c
-             FROM tpengajuan_ijin h
-             INNER JOIN tkaryawan k ON k.kar_Nik = h.pj_pengaju_nik
-             INNER JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode AND p.manager = ?
-             WHERE h.pj_status = 'menunggu_manager'`,
+             FROM tpengajuan_ijin
+             WHERE pj_status = 'menunggu_manager' AND pj_approver_nik = ?`,
             [nik]
         )
         const [menungguManagerLembur] = await pool.query(
             `SELECT COUNT(*) AS c
-             FROM tpengajuan_lembur h
-             INNER JOIN tkaryawan k ON k.kar_Nik = h.pl_pengaju_nik
-             INNER JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode AND p.manager = ?
-             WHERE h.pl_status = 'menunggu_manager'`,
+             FROM tpengajuan_lembur
+             WHERE pl_status = 'menunggu_manager' AND pl_approver_nik = ?`,
             [nik]
         )
 

@@ -1,15 +1,22 @@
 <template>
   <main class="login-page">
+    <div class="login-aurora" aria-hidden="true">
+      <span class="aurora-blob b1" />
+      <span class="aurora-blob b2" />
+      <span class="aurora-blob b3" />
+    </div>
     <div class="login-shell" :class="{ 'is-shaking': shaking }">
       <!-- Panel identitas & alur (desktop samping kiri, mobile header ringkas) -->
       <section class="brand-panel" aria-label="Informasi portal">
+        <span class="brand-glow g1" aria-hidden="true" />
+        <span class="brand-glow g2" aria-hidden="true" />
         <div class="brand-head">
           <div class="brand-logo-box">
             <img
-              src="/img/logo_izin_lembur.png"
+              src="/img/logo_izin_lembur.svg"
               alt="Logo Izin &amp; Lembur"
-              width="44"
-              height="44"
+              width="42"
+              height="42"
               fetchpriority="high"
               class="brand-logo-img"
             />
@@ -72,7 +79,6 @@
           <FormField
             label="NIK"
             for-id="input-nik"
-            required
             :error="nikError"
             error-id="nik-error"
           >
@@ -87,6 +93,7 @@
                 inputmode="text"
                 enterkeyhint="next"
                 placeholder="Contoh: 001234567"
+                aria-required="true"
                 :disabled="memuat"
                 :aria-invalid="!!nikError"
                 :aria-describedby="nikError ? 'nik-error' : undefined"
@@ -109,7 +116,6 @@
           <FormField
             label="Password"
             for-id="input-password"
-            required
             :error="passwordError"
             error-id="password-error"
           >
@@ -127,6 +133,7 @@
                 autocomplete="current-password"
                 enterkeyhint="go"
                 placeholder="Masukkan password Anda"
+                aria-required="true"
                 :disabled="memuat"
                 :aria-invalid="!!passwordError"
                 :aria-describedby="passwordError ? 'password-error' : undefined"
@@ -315,6 +322,7 @@ async function kirim() {
 <style scoped>
 .login-page {
   position: relative;
+  overflow: hidden;
   min-height: 100dvh;
   width: 100%;
   display: flex;
@@ -324,19 +332,124 @@ async function kirim() {
   padding-left: calc(16px + env(safe-area-inset-left));
   padding-right: calc(16px + env(safe-area-inset-right));
   padding-bottom: calc(28px + env(safe-area-inset-bottom));
-  background: var(--bg-canvas);
+  background: linear-gradient(140deg, #f3f1ec 0%, #edf1f7 55%, #f5f2eb 100%);
+}
+
+:global(:root[data-theme="dark"]) .login-page {
+  background: linear-gradient(140deg, #0b1220 0%, #0f1b2e 55%, #0c1424 100%);
+}
+
+/* Opsi 1A: Aurora Halus di lapisan belakang kartu (tidak menimpa form) */
+.login-aurora {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.aurora-blob {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(56px);
+  opacity: 0.56;
+  will-change: transform;
+}
+
+.aurora-blob.b1 {
+  width: 460px;
+  height: 460px;
+  top: -130px;
+  left: -90px;
+  background: radial-gradient(circle, #93c5fd 0%, rgba(147, 197, 253, 0) 70%);
+  animation: aurora-drift-1 8s ease-in-out infinite alternate;
+}
+
+.aurora-blob.b2 {
+  width: 500px;
+  height: 500px;
+  bottom: -150px;
+  right: -90px;
+  background: radial-gradient(circle, #60a5fa 0%, rgba(96, 165, 250, 0) 70%);
+  animation: aurora-drift-2 9.5s ease-in-out infinite alternate;
+}
+
+.aurora-blob.b3 {
+  width: 360px;
+  height: 360px;
+  top: 24%;
+  left: 44%;
+  opacity: 0.44;
+  background: radial-gradient(circle, #fde68a 0%, rgba(253, 230, 138, 0) 72%);
+  animation: aurora-drift-3 11s ease-in-out infinite alternate;
+}
+
+:global(:root[data-theme="dark"]) .aurora-blob.b1 {
+  opacity: 0.22;
+  background: radial-gradient(circle, #3b82f6 0%, rgba(59, 130, 246, 0) 70%);
+}
+
+:global(:root[data-theme="dark"]) .aurora-blob.b2 {
+  opacity: 0.24;
+  background: radial-gradient(circle, #1d4ed8 0%, rgba(29, 78, 216, 0) 70%);
+}
+
+:global(:root[data-theme="dark"]) .aurora-blob.b3 {
+  opacity: 0.14;
+  background: radial-gradient(circle, #38bdf8 0%, rgba(56, 189, 248, 0) 72%);
+}
+
+@keyframes aurora-drift-1 {
+  0% { transform: translate(0, 0) scale(1); }
+  100% { transform: translate(115px, 68px) scale(1.18); }
+}
+
+@keyframes aurora-drift-2 {
+  0% { transform: translate(0, 0) scale(1); }
+  100% { transform: translate(-120px, -72px) scale(1.16); }
+}
+
+@keyframes aurora-drift-3 {
+  0% { transform: translate(-45px, 24px) scale(0.94); }
+  100% { transform: translate(75px, -55px) scale(1.15); }
 }
 
 .login-shell {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 880px;
   display: grid;
   grid-template-columns: 1fr 1.05fr;
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 18px;
+  box-shadow:
+    0 28px 64px -18px rgba(11, 34, 63, 0.26),
+    0 12px 26px -10px rgba(11, 34, 63, 0.14),
+    0 2px 6px rgba(11, 34, 63, 0.07),
+    0 0 0 1px rgba(11, 34, 63, 0.06);
   overflow: hidden;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .login-shell:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 34px 72px -18px rgba(11, 34, 63, 0.30),
+      0 16px 32px -10px rgba(11, 34, 63, 0.16),
+      0 3px 8px rgba(11, 34, 63, 0.08),
+      0 0 0 1px rgba(20, 76, 138, 0.10);
+  }
+}
+
+:global(:root[data-theme="dark"]) .login-shell {
+  border-color: rgba(148, 163, 184, 0.18);
+  box-shadow:
+    0 28px 64px -16px rgba(0, 0, 0, 0.65),
+    0 10px 24px -8px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(148, 163, 184, 0.12);
 }
 
 .login-shell.is-shaking {
@@ -352,12 +465,44 @@ async function kirim() {
 
 /* Brand & workflow column */
 .brand-panel {
-  background: var(--brand-ink);
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(155deg, #091d38 0%, #0f2c52 55%, #0a1f3b 100%);
   color: #ffffff;
   padding: 32px 28px;
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.brand-panel > *:not(.brand-glow) {
+  position: relative;
+  z-index: 1;
+}
+
+.brand-glow {
+  position: absolute;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.brand-glow.g1 {
+  width: 240px;
+  height: 240px;
+  top: -80px;
+  right: -70px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.28) 0%, transparent 70%);
+  animation: aurora-drift-1 7.5s ease-in-out infinite alternate;
+}
+
+.brand-glow.g2 {
+  width: 190px;
+  height: 190px;
+  bottom: -70px;
+  left: -60px;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.22) 0%, transparent 70%);
+  animation: aurora-drift-2 9s ease-in-out infinite alternate;
 }
 
 .brand-head {
@@ -369,9 +514,10 @@ async function kirim() {
 .brand-logo-box {
   width: 54px;
   height: 54px;
-  border-radius: 50%;
+  border-radius: 14px;
   background: #ffffff;
-  padding: 3px;
+  padding: 5px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -380,9 +526,8 @@ async function kirim() {
 }
 
 .brand-logo-img {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
+  width: 44px;
+  height: 44px;
   object-fit: contain;
   display: block;
 }
@@ -430,15 +575,28 @@ async function kirim() {
 }
 
 .flow-list {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+}
+
+.flow-list::before {
+  content: "";
+  position: absolute;
+  left: 11.5px;
+  top: 14px;
+  bottom: 14px;
+  width: 1.5px;
+  background: linear-gradient(180deg, rgba(96, 165, 250, 0.55) 0%, rgba(96, 165, 250, 0.14) 100%);
 }
 
 .flow-step {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -449,6 +607,7 @@ async function kirim() {
   height: 24px;
   border-radius: 999px;
   background: var(--brand-primary);
+  box-shadow: 0 0 0 3px #0e294c;
   color: #ffffff;
   font-size: 12px;
   font-weight: 800;
@@ -529,13 +688,14 @@ async function kirim() {
 
 .input-action {
   position: absolute;
-  right: 2px;
+  right: 5px;
   top: 50%;
   transform: translateY(-50%);
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: 7px;
   background: transparent;
   color: var(--text-muted);
   display: inline-flex;
@@ -547,6 +707,11 @@ async function kirim() {
 .input-action:hover:not(:disabled) {
   color: var(--brand-primary);
   background: var(--brand-soft);
+}
+
+.input-action:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
 }
 
 .caps-badge {
@@ -585,6 +750,20 @@ async function kirim() {
   min-height: 46px;
   margin-top: 4px;
   font-size: 15px;
+  background: linear-gradient(180deg, #1a5ca3 0%, #12457e 100%);
+  box-shadow: 0 6px 14px -4px rgba(20, 76, 138, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease, filter 180ms ease;
+}
+
+.submit-btn:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.012);
+  box-shadow: 0 10px 20px -6px rgba(20, 76, 138, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  filter: brightness(1.04);
+}
+
+.submit-btn:active:not(:disabled) {
+  transform: scale(0.97);
+  box-shadow: 0 3px 8px -2px rgba(20, 76, 138, 0.4);
 }
 
 .hint-box {
@@ -673,11 +852,13 @@ async function kirim() {
   .brand-logo-box {
     width: 46px;
     height: 46px;
+    border-radius: 12px;
+    padding: 4px;
   }
 
   .brand-logo-img {
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
   }
 
   .brand-app {

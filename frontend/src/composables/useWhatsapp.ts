@@ -32,7 +32,7 @@ function sapaanGender(jenkel?: number | null): string {
 }
 
 export function labelTujuanWa(
-  peran: "Atasan" | "Manager" | "Atasan / Manager",
+  peran: string,
   nama?: string | null,
   jenkel?: number | null
 ): string {
@@ -168,4 +168,29 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
 export function buatUrlWhatsapp(input: PesanWaInput): string {
   // Tanpa nomor tujuan agar pengguna bisa memilih kontak langsung di WhatsApp.
   return `https://wa.me/?text=${encodeURIComponent(buatTeksWhatsapp(input))}`;
+}
+
+/**
+ * Buka tab kosong secara sinkron saat tombol diklik (sebelum `await`) agar
+ * redirect ke WhatsApp setelah API selesai tidak diblokir popup blocker.
+ */
+export function siapkanTabWhatsapp(): Window | null {
+  try {
+    return window.open("about:blank", "_blank");
+  } catch {
+    return null;
+  }
+}
+
+export function arahkanTabWhatsapp(tab: Window | null, url: string): void {
+  if (!url) {
+    if (tab && !tab.closed) tab.close();
+    return;
+  }
+  if (tab && !tab.closed) {
+    tab.opener = null;
+    tab.location.href = url;
+  } else {
+    window.open(url, "_blank", "noopener");
+  }
 }
