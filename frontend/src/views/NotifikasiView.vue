@@ -5,7 +5,12 @@
       <button class="tautan-kecil" @click="muat">Coba lagi</button>
     </div>
 
-    <div v-if="memuat && items.length === 0" class="kosong">Memuat notifikasi...</div>
+    <div v-if="memuat && items.length === 0" class="skeleton-stack" aria-busy="true" aria-label="Memuat notifikasi">
+      <div v-for="n in 3" :key="n" class="skeleton-card">
+        <div class="skeleton" style="width: 60%; height: 15px" />
+        <div class="skeleton" style="width: 85%; height: 13px" />
+      </div>
+    </div>
 
     <template v-else>
       <button

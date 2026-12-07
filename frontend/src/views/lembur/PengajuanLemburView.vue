@@ -860,13 +860,29 @@ const tampilPanahScroll = computed(
   () => (tipe.value === "kolektif" && baris.value.length >= 3) || baris.value.length >= 4
 );
 
+function wadahScroll(): HTMLElement | null {
+  const el = document.querySelector<HTMLElement>(".content-scroll");
+  return el && el.scrollHeight > el.clientHeight + 2 ? el : null;
+}
+
 function perbaruiPosisiScroll() {
+  const el = wadahScroll();
+  if (el) {
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    sudahDiBawah.value = maxScroll > 120 && el.scrollTop > maxScroll * 0.5;
+    return;
+  }
   const doc = document.documentElement;
   const maxScroll = doc.scrollHeight - window.innerHeight;
   sudahDiBawah.value = maxScroll > 120 && window.scrollY > maxScroll * 0.5;
 }
 
 function gulirCepat() {
+  const el = wadahScroll();
+  if (el) {
+    el.scrollTo({ top: sudahDiBawah.value ? 0 : el.scrollHeight, behavior: "smooth" });
+    return;
+  }
   if (sudahDiBawah.value) {
     window.scrollTo({ top: 0, behavior: "smooth" });
   } else {
@@ -1178,6 +1194,7 @@ async function kirim() {
 
 onMounted(async () => {
   window.addEventListener("scroll", perbaruiPosisiScroll, { passive: true });
+  document.querySelector(".content-scroll")?.addEventListener("scroll", perbaruiPosisiScroll, { passive: true });
   perbaruiPosisiScroll();
   terapkanFilterKunci();
   await Promise.all([muatMaster(), modeEdit.value ? muatEdit() : Promise.resolve()]);
@@ -1192,6 +1209,7 @@ watch(tiketEdit, (v) => {
 
 onUnmounted(() => {
   window.removeEventListener("scroll", perbaruiPosisiScroll);
+  document.querySelector(".content-scroll")?.removeEventListener("scroll", perbaruiPosisiScroll);
 });
 </script>
 

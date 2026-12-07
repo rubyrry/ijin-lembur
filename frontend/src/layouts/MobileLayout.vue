@@ -213,13 +213,15 @@
         </div>
       </header>
 
-      <main id="main-content" class="page-container" tabindex="-1">
-        <router-view v-slot="{ Component }">
-          <Transition name="page-fade" mode="out-in">
-            <component :is="Component" />
-          </Transition>
-        </router-view>
-      </main>
+      <div ref="contentScrollEl" class="content-scroll">
+        <main id="main-content" class="page-container" tabindex="-1">
+          <router-view v-slot="{ Component }">
+            <Transition name="page-fade" mode="out-in">
+              <component :is="Component" />
+            </Transition>
+          </router-view>
+        </main>
+      </div>
     </div>
 
     <nav class="mob-nav" aria-label="Navigasi cepat mobile">
@@ -302,6 +304,14 @@ const { isDark, toggleTheme } = useTheme();
 
 const collapsed = ref(false);
 const confirmLogout = ref(false);
+const contentScrollEl = ref<HTMLElement | null>(null);
+
+watch(
+  () => route.fullPath,
+  () => {
+    contentScrollEl.value?.scrollTo({ top: 0 });
+  }
+);
 
 const notifBaru = computed(() => auth.jumlahNotifBaru);
 let timer: number | undefined;
@@ -665,6 +675,31 @@ watch(
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+.content-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 769px) {
+  .shell {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .main-wrap {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .content-scroll {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    scroll-behavior: smooth;
+  }
 }
 
 .topbar {

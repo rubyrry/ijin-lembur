@@ -2185,6 +2185,15 @@ input[type="reset"] {
   margin-top: 1px;
 }
 
+.list-stage {
+  transition: opacity 180ms ease;
+}
+
+.list-stage.is-refreshing {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 .skeleton-stack {
   display: flex;
   flex-direction: column;

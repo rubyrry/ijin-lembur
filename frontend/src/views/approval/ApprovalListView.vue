@@ -58,17 +58,18 @@
 
     <Transition name="tab-fade" mode="out-in">
       <div :key="`${peran}-${jenis}`">
-        <div v-if="memuat" class="skeleton-stack" aria-busy="true" aria-label="Memuat pengajuan">
-          <div v-for="n in 3" :key="n" class="skeleton-card">
-            <div class="skeleton-row">
-              <div class="skeleton" style="width: 56px; height: 20px" />
-              <div class="skeleton" style="width: 118px; height: 22px" />
+        <Transition name="tab-fade" mode="out-in">
+          <div v-if="memuat && rows.length === 0" key="loading" class="skeleton-stack" aria-busy="true" aria-label="Memuat pengajuan">
+            <div v-for="n in 3" :key="n" class="skeleton-card">
+              <div class="skeleton-row">
+                <div class="skeleton" style="width: 56px; height: 20px" />
+                <div class="skeleton" style="width: 118px; height: 22px" />
+              </div>
+              <div class="skeleton" style="width: 50%; height: 16px" />
+              <div class="skeleton" style="width: 80%; height: 13px" />
             </div>
-            <div class="skeleton" style="width: 50%; height: 16px" />
-            <div class="skeleton" style="width: 80%; height: 13px" />
           </div>
-        </div>
-        <template v-else>
+          <div v-else key="content" class="list-stage" :class="{ 'is-refreshing': memuat }">
           <div
             v-for="row in rows"
             :key="tiket(row)"
@@ -130,7 +131,8 @@
             :loading="memuat"
             @change="pindahHalaman"
           />
-        </template>
+          </div>
+        </Transition>
       </div>
     </Transition>
   </div>
