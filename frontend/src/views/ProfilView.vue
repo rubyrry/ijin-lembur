@@ -150,8 +150,9 @@
       </form>
     </div>
 
-    <button class="btn" style="background:var(--merah);margin-top:12px" @click="keluar">
-      Keluar
+    <button type="button" class="btn btn-bahaya" style="margin-top:12px" @click="keluar">
+      <Icon name="logout" size="sm" />
+      <span>Keluar</span>
     </button>
   </div>
 </template>

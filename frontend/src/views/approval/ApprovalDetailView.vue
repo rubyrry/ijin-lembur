@@ -96,7 +96,7 @@
                 :alt="l.nama || 'Lampiran pengajuan'"
                 class="gambar-lampiran"
                 title="Klik untuk memperbesar"
-                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+                @click="bukaPratinjau(lampiranUrls[l.id], l.nama || 'Lampiran pengajuan')"
               />
             </div>
             <div v-if="lampiranUrls[l.id]" class="lampiran-actions">
@@ -104,7 +104,7 @@
                 v-if="String(l.mime || '').startsWith('image/')"
                 type="button"
                 class="btn-lampiran btn-lampiran-primary"
-                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+                @click="bukaPratinjau(lampiranUrls[l.id], l.nama || 'Lampiran pengajuan')"
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="15 3 21 3 21 9" />
@@ -135,10 +135,10 @@
           role="dialog"
           aria-modal="true"
           aria-label="Pratinjau lampiran"
-          @click.self="pratinjauAktif = null"
+          @click.self="tutupPratinjau"
         >
           <img :src="pratinjauAktif.url" :alt="pratinjauAktif.nama" />
-          <button type="button" class="lampiran-lightbox-tutup" @click="pratinjauAktif = null">
+          <button type="button" class="lampiran-lightbox-tutup" @click="tutupPratinjau">
             Tutup
           </button>
         </div>
@@ -147,6 +147,9 @@
       <div v-if="!bisaProses" class="notif notif-info">
         Pengajuan ini tidak sedang menunggu tindakan Anda (status:
         {{ statusLabel }}). Tidak ada aksi yang bisa dilakukan.
+        <div v-if="statusValue === 'dibatalkan' && data.batal_alasan" style="margin-top: 4px">
+          Alasan pembatalan: <strong>{{ data.batal_alasan }}</strong>
+        </div>
       </div>
       <div v-if="bisaBagikanBerikutnya" style="margin-bottom: 12px">
         <p v-if="tujuanWaBerikutnya" class="wa-tujuan">
@@ -235,8 +238,7 @@
                 Batal
               </button>
               <button
-                class="btn"
-                style="background: var(--merah)"
+                class="btn btn-bahaya"
                 :disabled="proses || !alasan || (bisaPilihBanyak && dipilih.length === 0)"
                 @click="kirim('tolak')"
               >
@@ -375,6 +377,7 @@ import api, { pesanError } from "@/api/axios";
 import StatusBadge from "@/components/StatusBadge.vue";
 import Icon from "@/components/Icons.vue";
 import { useToast } from "@/composables/useToast";
+import { usePratinjauLampiran } from "@/composables/usePratinjauLampiran";
 import {
   arahkanTabWhatsapp,
   buatUrlWhatsapp,
@@ -397,7 +400,7 @@ const memuat = ref(false);
 const galat = ref("");
 const lampiranUrls = ref<Record<number, string>>({});
 const lampiranGalat = ref<Record<number, string>>({});
-const pratinjauAktif = ref<{ url: string; nama: string } | null>(null);
+const { pratinjauAktif, bukaPratinjau, tutupPratinjau, resetPratinjau } = usePratinjauLampiran();
 const daftarLampiran = computed<any[]>(() => {
   if (Array.isArray(data.value?.lampiran_list) && data.value.lampiran_list.length > 0) {
     return data.value.lampiran_list;
@@ -585,7 +588,7 @@ function kosongkanLampiran() {
   }
   lampiranUrls.value = {};
   lampiranGalat.value = {};
-  pratinjauAktif.value = null;
+  resetPratinjau();
 }
 
 async function muatLampiran() {

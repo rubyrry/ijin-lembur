@@ -152,7 +152,7 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                     k.kar_nama AS pengaju_nama,
                     (SELECT COUNT(DISTINCT d.\`${cfg.nik}\`) FROM \`${cfg.dtl}\` d WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS jumlah_karyawan,
                     (SELECT COUNT(*) FROM tpengajuan_approval a
-                      WHERE a.pa_jenis = ? AND a.pa_tiket = h.\`${cfg.tiket}\`
+                      WHERE a.pa_jenis = ? AND a.pa_tiket = h.\`${cfg.tiket}\` AND a.pa_tahap <> 'batal'
                         AND (a.pa_catatan IS NULL OR a.pa_catatan NOT LIKE ?)) AS jumlah_approval,
                     ${cfg.key === 'ijin'
                         ? `(SELECT d.pj_ij_nomor FROM tpengajuan_ijin_dtl d
@@ -297,9 +297,16 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
                 COUNT(*) AS jumlah_nik,
                 GROUP_CONCAT(pa_nik ORDER BY pa_nik SEPARATOR ',') AS niks
          FROM tpengajuan_approval
-         WHERE pa_jenis = ? AND pa_tiket = ?
+         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap <> 'batal'
          GROUP BY pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by, pa_pada
          ORDER BY pa_pada ASC`,
+        [cfg.key, nomorTiket]
+    )
+    const [batalRows] = await conn.query(
+        `SELECT pa_catatan AS alasan, DATE_FORMAT(pa_pada, '%Y-%m-%d %H:%i:%s') AS pada
+         FROM tpengajuan_approval
+         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap = 'batal'
+         ORDER BY pa_pada DESC LIMIT 1`,
         [cfg.key, nomorTiket]
     )
     keputusanRows.sort(
@@ -359,7 +366,7 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
 
     const [jumlahApproval] = await conn.query(
         `SELECT COUNT(*) AS c FROM tpengajuan_approval
-         WHERE pa_jenis = ? AND pa_tiket = ?
+         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap <> 'batal'
            AND (pa_catatan IS NULL OR pa_catatan NOT LIKE ?)`,
         [cfg.key, nomorTiket, `${AUTO_ACC_PREFIX}%`]
     )
@@ -417,6 +424,8 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
         ...header,
         status: statusHeader,
         status_label: STATUS_LABEL[statusHeader] || statusHeader,
+        batal_alasan: batalRows[0]?.alasan || null,
+        batal_pada: batalRows[0]?.pada || null,
         tanggal_mulai: tanggalMulai,
         tanggal_akhir: tanggalAkhir,
         pengaju_nama: pengajuRows[0]?.nama || null,

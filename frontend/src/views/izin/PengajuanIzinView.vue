@@ -719,41 +719,72 @@ async function pilihLampiran() {
 /** Normalisasi & kompres foto kamera HP ke JPEG maks 1280px (kualitas 0.78) agar hemat ruang DB namun tetap tajam dibaca. */
 async function siapkanGambarLampiran(file: File): Promise<File> {
   const standar = /^image\/(jpeg|png|webp)$/i.test(file.type);
-  if (standar && file.size <= 200 * 1024) return file;
+  let sumber: CanvasImageSource | null = null;
+  let lebar = 0;
+  let tinggi = 0;
+  let bitmap: ImageBitmap | null = null;
+  let url = "";
 
-  const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("gagal decode"));
-      el.src = url;
-    });
+    if (typeof createImageBitmap === "function") {
+      try {
+        bitmap = await createImageBitmap(file);
+        sumber = bitmap;
+        lebar = bitmap.width;
+        tinggi = bitmap.height;
+      } catch {
+        bitmap = null;
+      }
+    }
+    if (!sumber) {
+      url = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("gagal decode"));
+        el.src = url;
+      });
+      sumber = img;
+      lebar = img.naturalWidth;
+      tinggi = img.naturalHeight;
+    }
+
+    if (!lebar || !tinggi) {
+      throw new Error("Gambar tidak valid atau rusak.");
+    }
+    // Foto standar yang sudah kecil (<= 200 KB) & terbukti bisa didecode tidak perlu dikompres ulang.
+    if (standar && file.size <= 200 * 1024) return file;
+
     const maxSisi = 1280;
-    const skala = Math.min(1, maxSisi / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const skala = Math.min(1, maxSisi / Math.max(lebar, tinggi));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * skala));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * skala));
+    canvas.width = Math.max(1, Math.round(lebar * skala));
+    canvas.height = Math.max(1, Math.round(tinggi * skala));
     const ctx = canvas.getContext("2d");
-    if (!ctx) return file;
+    if (!ctx) throw new Error("Browser gagal memproses gambar.");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(sumber, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", 0.78)
     );
-    if (!blob || (standar && blob.size >= file.size)) return file;
+    if (!blob) throw new Error("Gagal mengompres gambar.");
+    if (standar && blob.size >= file.size) return file;
     const namaDasar = file.name.replace(/\.[^.]+$/, "") || "lampiran";
     return new File([blob], `${namaDasar}.jpg`, { type: "image/jpeg" });
   } catch {
-    return file;
+    throw new Error(
+      `${file.name}: gambar tidak dapat dibaca/dikompres (kemungkinan format HEIC/tidak didukung atau rusak). Silakan gunakan foto JPG/PNG/WEBP.`
+    );
   } finally {
-    URL.revokeObjectURL(url);
+    bitmap?.close();
+    if (url) URL.revokeObjectURL(url);
   }
 }
 
 const MAKS_LAMPIRAN_MB = 5;
 const MAKS_LAMPIRAN_BYTE = MAKS_LAMPIRAN_MB * 1024 * 1024;
+const MAKS_MENTAH_BYTE = 15 * 1024 * 1024;
 
 async function handleFile(e: Event) {
   const input = e.target as HTMLInputElement;
@@ -778,14 +809,20 @@ async function handleFile(e: Event) {
         toast.error(`${fileAsli.name}: lampiran harus berupa gambar (JPG/PNG/WEBP).`);
         continue;
       }
-      if (fileAsli.size > MAKS_LAMPIRAN_BYTE) {
+      if (fileAsli.size > MAKS_MENTAH_BYTE) {
         const ukuranMb = (fileAsli.size / (1024 * 1024)).toFixed(1).replace(".", ",");
-        toast.error(`${fileAsli.name} (${ukuranMb} MB) melebihi batas ${MAKS_LAMPIRAN_MB} MB.`);
+        toast.error(`${fileAsli.name} (${ukuranMb} MB) terlalu besar untuk diproses (maks 15 MB sebelum kompresi).`);
         continue;
       }
-      const file = await siapkanGambarLampiran(fileAsli);
+      let file: File;
+      try {
+        file = await siapkanGambarLampiran(fileAsli);
+      } catch (err: any) {
+        toast.error(err?.message || `${fileAsli.name}: gagal memproses gambar.`);
+        continue;
+      }
       if (file.size > MAKS_LAMPIRAN_BYTE) {
-        toast.error(`${fileAsli.name} melebihi batas ${MAKS_LAMPIRAN_MB} MB.`);
+        toast.error(`${fileAsli.name} tetap melebihi batas ${MAKS_LAMPIRAN_MB} MB setelah kompresi.`);
         continue;
       }
       const fd = new FormData();

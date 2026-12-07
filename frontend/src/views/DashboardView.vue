@@ -1019,6 +1019,21 @@ onMounted(() => {
   padding: 6px 10px;
 }
 
+.row-detail-btn :deep(svg),
+.stat-link :deep(svg),
+.view-all-link :deep(svg),
+.act-open-label :deep(svg) {
+  transition: transform 180ms var(--ease-spring);
+}
+
+.row-detail-btn:hover :deep(svg),
+.act-row:hover .row-detail-btn :deep(svg),
+.stat-link:hover :deep(svg),
+.view-all-link:hover :deep(svg),
+.act-card-link:hover .act-open-label :deep(svg) {
+  transform: translateX(3px);
+}
+
 /* Mobile Card List (hidden on desktop/tablet) */
 .activity-cards {
   display: none;

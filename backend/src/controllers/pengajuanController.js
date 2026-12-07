@@ -880,7 +880,7 @@ export const detailPengajuanIjin = async (req, res, next) => {
         const lampList = lamp.map((x) => ({ ...x, url: `/pengajuan/ijin/lampiran/${x.id}` }))
         const [ap] = await pool.query(
             `SELECT pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by, pa_pada
-             FROM tpengajuan_approval WHERE pa_jenis = 'ijin' AND pa_tiket = ?
+             FROM tpengajuan_approval WHERE pa_jenis = 'ijin' AND pa_tiket = ? AND pa_tahap <> 'batal'
              ORDER BY pa_tahap, pa_nik`,
             [tiket]
         )
@@ -1044,7 +1044,7 @@ export const detailPengajuanLembur = async (req, res, next) => {
         }
         const [ap] = await pool.query(
             `SELECT pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by, pa_pada
-             FROM tpengajuan_approval WHERE pa_jenis = 'lembur' AND pa_tiket = ?
+             FROM tpengajuan_approval WHERE pa_jenis = 'lembur' AND pa_tiket = ? AND pa_tahap <> 'batal'
              ORDER BY pa_tahap, pa_nik`,
             [tiket]
         )
@@ -1545,7 +1545,9 @@ function buatHandlerBatalkan(jenis) {
     return async (req, res, next) => {
         const tiket = String(req.params.tiket || '').trim()
         const pengaju = String(req.user.nik)
+        const alasanBatal = String(req.body?.alasan || '').trim().slice(0, 150)
         if (!tiket) return error(res, 'Nomor tiket tidak valid', 400)
+        if (!alasanBatal) return error(res, 'Alasan pembatalan wajib diisi', 400)
 
         const conn = await pool.getConnection()
         try {
@@ -1570,7 +1572,7 @@ function buatHandlerBatalkan(jenis) {
             }
             const [sudah] = await conn.query(
                 `SELECT 1 FROM tpengajuan_approval
-                 WHERE pa_jenis = ? AND pa_tiket = ?
+                 WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap <> 'batal'
                    AND (pa_catatan IS NULL OR pa_catatan NOT LIKE ?)
                  LIMIT 1`,
                 [cfg.key, tiket, `${AUTO_ACC_PREFIX}%`]
@@ -1587,6 +1589,16 @@ function buatHandlerBatalkan(jenis) {
                      ${cfg.approverLevel} = NULL
                  WHERE ${cfg.tiket} = ?`,
                 [tiket]
+            )
+            // Simpan alasan & waktu pembatalan di tpengajuan_approval (pa_tahap='batal', pa_status=3) tanpa ubah skema DB.
+            await conn.query(
+                `INSERT INTO tpengajuan_approval
+                    (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
+                 SELECT DISTINCT ?, ?, ${cfg.nik}, 'batal', 3, NULL, ?, ?
+                 FROM ${cfg.dtl}
+                 WHERE ${cfg.tiket} = ?
+                 ON DUPLICATE KEY UPDATE pa_catatan = VALUES(pa_catatan), pa_pada = CURRENT_TIMESTAMP`,
+                [cfg.key, tiket, alasanBatal, pengaju, tiket]
             )
             // Lepas lampiran izin & hapus BLOB fisik bila tidak lagi dirujuk tiket pecahan lain.
             if (jenis === 'ijin') {

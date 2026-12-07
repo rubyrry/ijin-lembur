@@ -96,7 +96,12 @@
 
       <div v-if="statusTiket === 'dibatalkan'" class="notif notif-info">
         Pengajuan ini telah <strong>dibatalkan oleh {{ sayaPengaju ? "Anda" : "pengaju" }}</strong>.
-        Bila sebelumnya sudah mengirim tautan via WhatsApp, pastikan atasan juga sudah dikabari.
+        <div v-if="data.batal_alasan" style="margin-top: 4px">
+          Alasan pembatalan: <strong>{{ data.batal_alasan }}</strong>
+        </div>
+        <div style="margin-top: 4px">
+          Bila sebelumnya sudah mengirim pesan via WhatsApp, pastikan atasan juga sudah dikabari.
+        </div>
       </div>
       <div v-else-if="data.bisa_edit" class="notif notif-info">
         Pengajuan masih <strong>menunggu {{ statusTiket === "menunggu_manager" ? "Manager" : "Atasan" }}</strong> dan belum diproses. Anda dapat
@@ -136,13 +141,30 @@
           <p class="konfirmasi-batal-ket">
             Pengajuan akan ditandai <strong>Dibatalkan oleh Anda</strong> dan hilang dari antrean atasan.
             <template v-if="daftarLampiran.length > 0"> Lampiran foto juga akan dihapus.</template>
-            Bila sebelumnya sudah mengirim tautan via WhatsApp, jangan lupa kabari atasan bahwa pengajuan ini dibatalkan.
+            Bila sebelumnya sudah mengirim pesan via WhatsApp, jangan lupa kabari atasan bahwa pengajuan ini dibatalkan.
           </p>
+          <div class="field" style="margin-bottom: 10px">
+            <label class="wajib" for="alasan-batal-input">Alasan Pembatalan</label>
+            <textarea
+              id="alasan-batal-input"
+              v-model="alasanBatal"
+              rows="2"
+              maxlength="150"
+              placeholder="Contoh: Salah tanggal / jadwal berubah"
+              :disabled="membatalkan"
+            ></textarea>
+            <div class="bantuan">{{ alasanBatal.trim().length }}/150 karakter</div>
+          </div>
           <div class="konfirmasi-batal-aksi">
-            <button type="button" class="btn btn-sekunder" :disabled="membatalkan" @click="konfirmasiBatal = false">
+            <button type="button" class="btn btn-sekunder" :disabled="membatalkan" @click="tutupKonfirmasiBatal">
               Tidak
             </button>
-            <button type="button" class="btn btn-bahaya" :disabled="membatalkan" @click="batalkanPengajuan">
+            <button
+              type="button"
+              class="btn btn-bahaya"
+              :disabled="membatalkan || !alasanBatal.trim()"
+              @click="batalkanPengajuan"
+            >
               {{ membatalkan ? "Membatalkan..." : "Ya, Batalkan" }}
             </button>
           </div>
@@ -303,7 +325,7 @@
                 :alt="l.nama || 'Lampiran pengajuan'"
                 class="gambar-lampiran"
                 title="Klik untuk memperbesar"
-                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+                @click="bukaPratinjau(lampiranUrls[l.id], l.nama || 'Lampiran pengajuan')"
               />
             </div>
             <div v-if="lampiranUrls[l.id]" class="lampiran-actions">
@@ -311,7 +333,7 @@
                 v-if="String(l.mime || '').startsWith('image/')"
                 type="button"
                 class="btn-lampiran btn-lampiran-primary"
-                @click="pratinjauAktif = { url: lampiranUrls[l.id], nama: l.nama || 'Lampiran pengajuan' }"
+                @click="bukaPratinjau(lampiranUrls[l.id], l.nama || 'Lampiran pengajuan')"
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="15 3 21 3 21 9" />
@@ -342,10 +364,10 @@
           role="dialog"
           aria-modal="true"
           aria-label="Pratinjau lampiran"
-          @click.self="pratinjauAktif = null"
+          @click.self="tutupPratinjau"
         >
           <img :src="pratinjauAktif.url" :alt="pratinjauAktif.nama" />
-          <button type="button" class="lampiran-lightbox-tutup" @click="pratinjauAktif = null">
+          <button type="button" class="lampiran-lightbox-tutup" @click="tutupPratinjau">
             Tutup
           </button>
         </div>
@@ -361,6 +383,7 @@ import api, { pesanError } from "@/api/axios";
 import StatusBadge from "@/components/StatusBadge.vue";
 import { useAuthStore } from "@/stores/auth";
 import { buatUrlWhatsapp, labelTujuanWa } from "@/composables/useWhatsapp";
+import { usePratinjauLampiran } from "@/composables/usePratinjauLampiran";
 import { formatNama, formatRentangHariDMY, formatTanggalDMY } from "@/utils/periode";
 
 const route = useRoute();
@@ -375,7 +398,7 @@ const memuat = ref(false);
 const galat = ref("");
 const lampiranUrls = ref<Record<number, string>>({});
 const lampiranGalat = ref<Record<number, string>>({});
-const pratinjauAktif = ref<{ url: string; nama: string } | null>(null);
+const { pratinjauAktif, bukaPratinjau, tutupPratinjau, resetPratinjau } = usePratinjauLampiran();
 
 const daftar = computed<any[]>(() => data.value?.daftar_karyawan || []);
 const daftarLampiran = computed<any[]>(() => {
@@ -803,14 +826,22 @@ function ukuran(v: any) {
 
 const konfirmasiBatal = ref(false);
 const konfirmasiBatalEl = ref<HTMLElement | null>(null);
+const alasanBatal = ref("");
 const membatalkan = ref(false);
+
+function tutupKonfirmasiBatal() {
+  konfirmasiBatal.value = false;
+  alasanBatal.value = "";
+}
 
 async function toggleKonfirmasiBatal() {
   konfirmasiBatal.value = !konfirmasiBatal.value;
-  if (konfirmasiBatal.value) {
-    await nextTick();
-    konfirmasiBatalEl.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (!konfirmasiBatal.value) {
+    alasanBatal.value = "";
+    return;
   }
+  await nextTick();
+  konfirmasiBatalEl.value?.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 const sayaPengaju = computed(() => {
   if (!data.value) return false;
@@ -821,12 +852,15 @@ const sayaPengaju = computed(() => {
 });
 
 async function batalkanPengajuan() {
-  if (membatalkan.value) return;
+  const alasan = alasanBatal.value.trim();
+  if (membatalkan.value || !alasan) return;
   membatalkan.value = true;
   galat.value = "";
   try {
-    await api.delete(`/pengajuan/${jenis.value}/${encodeURIComponent(tiket.value)}`);
-    konfirmasiBatal.value = false;
+    await api.delete(`/pengajuan/${jenis.value}/${encodeURIComponent(tiket.value)}`, {
+      data: { alasan },
+    });
+    tutupKonfirmasiBatal();
     await muat();
   } catch (e: any) {
     galat.value = e?.response?.data?.message || "Gagal membatalkan pengajuan.";
@@ -848,7 +882,7 @@ function kosongkanLampiran() {
   }
   lampiranUrls.value = {};
   lampiranGalat.value = {};
-  pratinjauAktif.value = null;
+  resetPratinjau();
 }
 
 async function muatLampiran() {

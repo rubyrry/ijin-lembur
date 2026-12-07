@@ -3,7 +3,10 @@ import { useAuthStore } from "@/stores/auth";
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior(_to, _from, savedPosition) {
+  scrollBehavior(to, from, savedPosition) {
+    if (to.path === from.path && (to.hash === "#pratinjau" || from.hash === "#pratinjau")) {
+      return false;
+    }
     if (savedPosition) return savedPosition;
     return { top: 0, behavior: "smooth" };
   },

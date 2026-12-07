@@ -54,6 +54,8 @@
 
   --danger: #b91c1c;
   --danger-hover: #991b1b;
+  --danger-solid: #b91c1c;
+  --danger-solid-hover: #991b1b;
   --danger-bg: #fef2f2;
   --danger-border: #fca5a5;
 
@@ -166,6 +168,8 @@
 
   --danger: #f87171;
   --danger-hover: #ef4444;
+  --danger-solid: #dc2626;
+  --danger-solid-hover: #b91c1c;
   --danger-bg: rgba(239, 68, 68, 0.14);
   --danger-border: rgba(248, 113, 113, 0.42);
 
@@ -371,12 +375,12 @@ input[type="reset"] {
 }
 
 .ds-btn-danger {
-  background: var(--danger);
+  background: var(--danger-solid);
   color: #ffffff;
 }
 
 .ds-btn-danger:hover:not(:disabled) {
-  background: var(--danger-hover);
+  background: var(--danger-solid-hover);
 }
 
 .ds-btn-ghost {
@@ -604,11 +608,20 @@ input[type="reset"] {
     transform 120ms var(--ease-spring);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .ds-btn:not(:disabled):not(.ds-btn-ghost):hover,
+  .btn-tambah:not(:disabled):hover {
+    transform: translateY(-1px) scale(1.01);
+    box-shadow: 0 6px 14px -6px rgba(15, 44, 82, 0.28);
+  }
+}
+
 .btn:not(:disabled):active,
 .ds-btn:not(:disabled):active,
 .btn-tambah:not(:disabled):active,
 .btn-hapus:not(:disabled):active {
-  transform: scale(0.98);
+  transform: scale(0.97);
+  box-shadow: none;
 }
 
 .daftar-item.item-klik {
@@ -862,16 +875,28 @@ input[type="reset"] {
   background: var(--brand-soft);
 }
 
-.btn-netral {
+.btn-netral,
+.btn-sekunder {
   background: var(--bg-subtle);
   color: var(--text-secondary);
   border: 1.5px solid var(--border-default);
 }
 
-.btn-netral:hover:not(:disabled) {
+.btn-netral:hover:not(:disabled),
+.btn-sekunder:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--border-strong);
   color: var(--text-primary);
+}
+
+.btn.btn-bahaya {
+  background: var(--danger-solid);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.btn.btn-bahaya:hover:not(:disabled) {
+  background: var(--danger-solid-hover);
 }
 
 .btn-wa {
@@ -1225,12 +1250,23 @@ input[type="reset"] {
   line-height: 1.2;
   flex-shrink: 0;
   cursor: pointer;
-  transition: background-color var(--transition-fast), color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 160ms var(--ease-spring);
 }
 
 .tiket-aksi-edit:hover {
   background: var(--brand-primary);
   color: #ffffff;
+  transform: translateY(-1px) scale(1.04);
+  box-shadow: 0 4px 10px -4px rgba(15, 44, 82, 0.35);
+}
+
+.tiket-aksi-edit:active {
+  transform: scale(0.95);
+  box-shadow: none;
 }
 
 .tiket-aksi-detail {
@@ -1242,6 +1278,19 @@ input[type="reset"] {
   color: var(--brand-primary);
   white-space: nowrap;
   flex-shrink: 0;
+  transition: color var(--transition-fast);
+}
+
+.tiket-aksi-detail svg {
+  transition: transform 180ms var(--ease-spring);
+}
+
+.tiket-card:hover .tiket-aksi-detail {
+  color: var(--brand-hover);
+}
+
+.tiket-card:hover .tiket-aksi-detail svg {
+  transform: translateX(3px);
 }
 
 .detail-head {
@@ -2065,16 +2114,38 @@ input[type="reset"] {
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), transform 120ms var(--ease-spring);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 120ms var(--ease-spring);
 }
 
-.btn-lampiran:hover {
-  background: var(--bg-hover);
-  border-color: var(--brand-primary);
+.btn-lampiran svg {
+  transition: transform 160ms var(--ease-spring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-lampiran:hover {
+    background: var(--bg-hover);
+    border-color: var(--brand-primary);
+    transform: translateY(-1px) scale(1.01);
+    box-shadow: 0 6px 14px -6px rgba(15, 44, 82, 0.24);
+  }
+
+  .btn-lampiran-primary:hover svg {
+    transform: scale(1.12);
+  }
+
+  a.btn-lampiran:hover svg {
+    transform: translateY(1.5px);
+  }
 }
 
 .btn-lampiran:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
+  box-shadow: none;
 }
 
 .btn-lampiran-primary {
@@ -2083,9 +2154,11 @@ input[type="reset"] {
   color: var(--brand-soft-text);
 }
 
-.btn-lampiran-primary:hover {
-  background: var(--brand-soft);
-  border-color: var(--brand-primary);
+@media (hover: hover) and (pointer: fine) {
+  .btn-lampiran-primary:hover {
+    background: var(--brand-soft);
+    border-color: var(--brand-primary);
+  }
 }
 
 .lampiran-lightbox {
@@ -2119,6 +2192,22 @@ input[type="reset"] {
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    transform 120ms var(--ease-spring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lampiran-lightbox-tutup:hover {
+    background: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.45);
+    transform: translateY(-1px) scale(1.02);
+  }
+}
+
+.lampiran-lightbox-tutup:active {
+  transform: scale(0.97);
 }
 
 /* Transisi lingkaran halus saat pindah mode terang <-> gelap terpusat di tombol toggle */

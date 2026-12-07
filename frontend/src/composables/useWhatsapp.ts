@@ -105,7 +105,7 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
   const penerus = formatNama(input.diteruskanOlehNama);
 
   const blokTiket = input.adaLampiran
-    ? `Nomor Tiket: ${input.tiket}.\nLampiran surat dokter sudah terunggah di aplikasi.`
+    ? `Nomor Tiket: ${input.tiket}.\nLampiran sudah terunggah di aplikasi.`
     : `Nomor Tiket: ${input.tiket}.`;
 
   // Template khusus penerusan dari Atasan ke Manager setelah Atasan menyetujui.

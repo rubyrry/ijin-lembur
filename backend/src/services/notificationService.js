@@ -151,6 +151,7 @@ async function itemKeputusan(conn, { nik, cfg, bawahanList, isMgrUser }) {
          LEFT JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
          LEFT JOIN tjabatan jb ON jb.jab_kode = k.kar_jab_kode
          WHERE a.pa_jenis = ?
+           AND a.pa_tahap <> 'batal'
            AND a.pa_pada >= DATE_SUB(NOW(), INTERVAL 30 DAY)
            AND (h.\`${cfg.pengaju}\` = ?
                 OR EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d

@@ -86,7 +86,7 @@ export async function ambilApproval(conn, jenis, tiket) {
          FROM tpengajuan_approval a
          LEFT JOIN tkaryawan k ON k.kar_Nik = a.pa_nik
          LEFT JOIN tkaryawan b ON b.kar_Nik = a.pa_by
-         WHERE a.pa_jenis = ? AND a.pa_tiket = ?
+         WHERE a.pa_jenis = ? AND a.pa_tiket = ? AND a.pa_tahap <> 'batal'
          ORDER BY a.pa_pada ASC, a.pa_tahap, a.pa_nik`,
         [jenis, tiket]
     )
@@ -147,7 +147,7 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
         where.push(
             `(h.\`${cfg.approverNik}\` = ?
               OR EXISTS (SELECT 1 FROM tpengajuan_approval ap
-                         WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\` AND ap.pa_by = ?))`
+                         WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\` AND ap.pa_by = ? AND ap.pa_tahap <> 'batal'))`
         )
         params.push(nikStr, cfg.key, nikStr)
     }
@@ -594,7 +594,15 @@ export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, al
         }
     }
 
+    const [batalRows] = await conn.query(
+        `SELECT pa_catatan AS alasan FROM tpengajuan_approval
+         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap = 'batal'
+         ORDER BY pa_pada DESC LIMIT 1`,
+        [cfg.key, tiket]
+    )
+
     return {
+        batal_alasan: batalRows[0]?.alasan || null,
         jenis: cfg.key,
         tiket,
         tahap: tahapSimpan,

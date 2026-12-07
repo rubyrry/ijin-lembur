@@ -83,6 +83,7 @@ export const STATUS_LABEL = {
     menunggu_hrd: 'Menunggu HRD',
     diterima: 'Diterima',
     ditolak: 'Ditolak',
+    dibatalkan: 'Dibatalkan',
     sebagian: 'Sebagian Diproses',
 }
 

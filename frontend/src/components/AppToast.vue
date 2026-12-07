@@ -15,7 +15,6 @@
           <span class="toast-msg">{{ item.message }}</span>
           <div v-if="item.actions?.length" class="toast-actions">
             <template v-for="(aksi, idx) in item.actions" :key="idx">
-              <span v-if="idx > 0" class="toast-sep" aria-hidden="true">·</span>
               <router-link
                 v-if="aksi.to"
                 :to="aksi.to"
@@ -69,7 +68,7 @@ function iconFor(type: ToastType): string {
 <style scoped>
 .toast-region {
   position: fixed;
-  top: calc(16px + env(safe-area-inset-top));
+  top: calc(12px + env(safe-area-inset-top));
   right: 16px;
   left: 16px;
   z-index: 200;
@@ -78,6 +77,13 @@ function iconFor(type: ToastType): string {
   align-items: flex-end;
   gap: 8px;
   pointer-events: none;
+}
+
+@media (min-width: 769px) {
+  .toast-region {
+    top: 76px;
+    right: 24px;
+  }
 }
 
 .toast-item {
@@ -91,7 +97,10 @@ function iconFor(type: ToastType): string {
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-md);
+  border-left-width: 4px;
+  box-shadow:
+    0 14px 32px -8px rgba(15, 23, 42, 0.22),
+    0 4px 10px -2px rgba(15, 23, 42, 0.10);
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-primary);
@@ -108,39 +117,51 @@ function iconFor(type: ToastType): string {
 }
 
 .toast-success {
-  border-color: var(--status-ok-border);
+  background: #f0fdf4;
+  border-color: #86efac;
+  border-left-color: #16a34a;
+  color: #14532d;
 }
 
 .toast-success .toast-badge {
-  background: var(--status-ok-bg);
-  color: var(--status-ok-text);
+  background: #dcfce7;
+  color: #15803d;
 }
 
 .toast-error {
-  border-color: var(--danger-border);
+  background: #fef2f2;
+  border-color: #fca5a5;
+  border-left-color: #dc2626;
+  color: #7f1d1d;
 }
 
 .toast-error .toast-badge {
-  background: var(--status-err-bg);
-  color: var(--status-err-text);
+  background: #fee2e2;
+  color: #b91c1c;
 }
 
 .toast-warning {
-  border-color: var(--status-wait-border);
+  background: #fffbeb;
+  border-color: #fcd34d;
+  border-left-color: #d97706;
+  color: #78350f;
 }
 
 .toast-warning .toast-badge {
-  background: var(--status-wait-bg);
-  color: var(--status-wait-text);
+  background: #fef3c7;
+  color: #b45309;
 }
 
 .toast-info {
-  border-color: var(--status-hrd-border);
+  background: #eff6ff;
+  border-color: #93c5fd;
+  border-left-color: #2563eb;
+  color: #1e3a8a;
 }
 
 .toast-info .toast-badge {
-  background: var(--brand-soft);
-  color: var(--brand-soft-text);
+  background: #dbeafe;
+  color: #1d4ed8;
 }
 
 .toast-body {
@@ -158,8 +179,8 @@ function iconFor(type: ToastType): string {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 4px 14px;
+  margin-top: 6px;
   font-size: 12.5px;
 }
 
@@ -184,10 +205,6 @@ function iconFor(type: ToastType): string {
   transform: translate(1.5px, -1.5px);
 }
 
-.toast-sep {
-  color: var(--text-muted);
-}
-
 .toast-close {
   width: 44px;
   height: 44px;
@@ -207,24 +224,75 @@ function iconFor(type: ToastType): string {
   color: var(--text-primary);
 }
 
-.toast-slide-enter-active,
+.toast-slide-enter-active {
+  transition: opacity 220ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .toast-slide-leave-active {
-  transition: opacity var(--transition-base), transform var(--transition-base);
+  transition: opacity 180ms ease, transform 180ms ease;
 }
 
 .toast-slide-enter-from {
   opacity: 0;
-  transform: translateY(-8px);
+  transform: translateY(-14px) scale(0.96);
 }
 
 .toast-slide-leave-to {
   opacity: 0;
-  transform: translateX(16px);
+  transform: translateX(18px) scale(0.97);
 }
 
 @media (max-width: 600px) {
   .toast-region {
     align-items: center;
   }
+}
+</style>
+
+<style>
+:root[data-theme="dark"] .toast-item {
+  box-shadow:
+    0 16px 36px -8px rgba(0, 0, 0, 0.65),
+    0 4px 12px -2px rgba(0, 0, 0, 0.4);
+}
+:root[data-theme="dark"] .toast-item.toast-success {
+  background: #102a1d;
+  border-color: rgba(34, 197, 94, 0.45);
+  border-left-color: #22c55e;
+  color: #dcfce7;
+}
+:root[data-theme="dark"] .toast-item.toast-success .toast-badge {
+  background: rgba(34, 197, 94, 0.22);
+  color: #86efac;
+}
+:root[data-theme="dark"] .toast-item.toast-error {
+  background: #2f1419;
+  border-color: rgba(248, 113, 113, 0.45);
+  border-left-color: #f87171;
+  color: #fee2e2;
+}
+:root[data-theme="dark"] .toast-item.toast-error .toast-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+:root[data-theme="dark"] .toast-item.toast-warning {
+  background: #2e220d;
+  border-color: rgba(245, 158, 11, 0.5);
+  border-left-color: #f59e0b;
+  color: #fef3c7;
+}
+:root[data-theme="dark"] .toast-item.toast-warning .toast-badge {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+}
+:root[data-theme="dark"] .toast-item.toast-info {
+  background: #132540;
+  border-color: rgba(96, 165, 250, 0.5);
+  border-left-color: #60a5fa;
+  color: #dbeafe;
+}
+:root[data-theme="dark"] .toast-item.toast-info .toast-badge {
+  background: rgba(59, 130, 246, 0.24);
+  color: #93c5fd;
 }
 </style>

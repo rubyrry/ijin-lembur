@@ -307,7 +307,7 @@ const confirmLogout = ref(false);
 const contentScrollEl = ref<HTMLElement | null>(null);
 
 watch(
-  () => route.fullPath,
+  () => route.fullPath.split("#")[0],
   () => {
     contentScrollEl.value?.scrollTo({ top: 0 });
   }
@@ -445,7 +445,7 @@ onUnmounted(() => {
 });
 
 watch(
-  () => route.fullPath,
+  () => route.fullPath.split("#")[0],
   () => {
     muatNotif();
   }
@@ -661,7 +661,7 @@ watch(
 }
 
 .sb-logout {
-  color: #fecaca;
+  color: #f87171;
 }
 
 .sb-logout:hover {

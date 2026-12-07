@@ -335,10 +335,6 @@ async function kirim() {
   background: linear-gradient(140deg, #f3f1ec 0%, #edf1f7 55%, #f5f2eb 100%);
 }
 
-:global(:root[data-theme="dark"]) .login-page {
-  background: linear-gradient(140deg, #0b1220 0%, #0f1b2e 55%, #0c1424 100%);
-}
-
 /* Opsi 1A: Aurora Halus di lapisan belakang kartu (tidak menimpa form) */
 .login-aurora {
   position: absolute;
@@ -384,21 +380,6 @@ async function kirim() {
   animation: aurora-drift-3 11s ease-in-out infinite alternate;
 }
 
-:global(:root[data-theme="dark"]) .aurora-blob.b1 {
-  opacity: 0.22;
-  background: radial-gradient(circle, #3b82f6 0%, rgba(59, 130, 246, 0) 70%);
-}
-
-:global(:root[data-theme="dark"]) .aurora-blob.b2 {
-  opacity: 0.24;
-  background: radial-gradient(circle, #1d4ed8 0%, rgba(29, 78, 216, 0) 70%);
-}
-
-:global(:root[data-theme="dark"]) .aurora-blob.b3 {
-  opacity: 0.14;
-  background: radial-gradient(circle, #38bdf8 0%, rgba(56, 189, 248, 0) 72%);
-}
-
 @keyframes aurora-drift-1 {
   0% { transform: translate(0, 0) scale(1); }
   100% { transform: translate(115px, 68px) scale(1.18); }
@@ -421,14 +402,14 @@ async function kirim() {
   max-width: 880px;
   display: grid;
   grid-template-columns: 1fr 1.05fr;
-  background: var(--bg-surface);
-  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: transparent;
+  border: none;
   border-radius: 18px;
   box-shadow:
     0 28px 64px -18px rgba(11, 34, 63, 0.26),
     0 12px 26px -10px rgba(11, 34, 63, 0.14),
     0 2px 6px rgba(11, 34, 63, 0.07),
-    0 0 0 1px rgba(11, 34, 63, 0.06);
+    0 0 0 1px rgba(11, 34, 63, 0.08);
   overflow: hidden;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 280ms ease;
 }
@@ -442,14 +423,6 @@ async function kirim() {
       0 3px 8px rgba(11, 34, 63, 0.08),
       0 0 0 1px rgba(20, 76, 138, 0.10);
   }
-}
-
-:global(:root[data-theme="dark"]) .login-shell {
-  border-color: rgba(148, 163, 184, 0.18);
-  box-shadow:
-    0 28px 64px -16px rgba(0, 0, 0, 0.65),
-    0 10px 24px -8px rgba(0, 0, 0, 0.45),
-    0 0 0 1px rgba(148, 163, 184, 0.12);
 }
 
 .login-shell.is-shaking {
@@ -872,5 +845,33 @@ async function kirim() {
   .form-panel {
     padding: 20px 16px;
   }
+}
+</style>
+
+<style>
+:root[data-theme="dark"] .login-page {
+  background: linear-gradient(140deg, #0b1220 0%, #0f1b2e 55%, #0c1424 100%);
+}
+
+:root[data-theme="dark"] .login-page .aurora-blob.b1 {
+  opacity: 0.26;
+  background: radial-gradient(circle, #3b82f6 0%, rgba(59, 130, 246, 0) 70%);
+}
+
+:root[data-theme="dark"] .login-page .aurora-blob.b2 {
+  opacity: 0.28;
+  background: radial-gradient(circle, #1d4ed8 0%, rgba(29, 78, 216, 0) 70%);
+}
+
+:root[data-theme="dark"] .login-page .aurora-blob.b3 {
+  opacity: 0.18;
+  background: radial-gradient(circle, #38bdf8 0%, rgba(56, 189, 248, 0) 72%);
+}
+
+:root[data-theme="dark"] .login-page .login-shell {
+  box-shadow:
+    0 28px 64px -16px rgba(0, 0, 0, 0.65),
+    0 10px 24px -8px rgba(0, 0, 0, 0.45),
+    0 0 0 1px rgba(148, 163, 184, 0.16);
 }
 </style>

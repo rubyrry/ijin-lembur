@@ -417,11 +417,27 @@ onUnmounted(() => document.removeEventListener("keydown", onKeydown));
   font-weight: 600;
   font-family: inherit;
   cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 120ms var(--ease-spring);
 }
 
-.fs-btn-reset:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .fs-btn-reset:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+    transform: translateY(-1px) scale(1.01);
+    box-shadow: 0 6px 14px -6px rgba(15, 44, 82, 0.22);
+  }
+}
+
+.fs-btn-reset:active:not(:disabled) {
+  transform: scale(0.97);
+  box-shadow: none;
 }
 
 .fs-btn-reset:disabled {
@@ -440,10 +456,23 @@ onUnmounted(() => document.removeEventListener("keydown", onKeydown));
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 120ms var(--ease-spring);
 }
 
-.fs-btn-apply:hover {
-  background: var(--brand-hover);
+@media (hover: hover) and (pointer: fine) {
+  .fs-btn-apply:hover {
+    background: var(--brand-hover);
+    transform: translateY(-1px) scale(1.01);
+    box-shadow: 0 6px 16px -6px rgba(15, 44, 82, 0.42);
+  }
+}
+
+.fs-btn-apply:active {
+  transform: scale(0.97);
+  box-shadow: none;
 }
 
 .fs-fade-enter-active,
