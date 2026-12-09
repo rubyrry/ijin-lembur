@@ -97,12 +97,12 @@
                     <div class="tiket-body-main">
                       <div class="tiket-judul">
                         <span>{{ p.jenis_nama || p.jenis_label }}</span>
+                        <span v-if="p.jenis === 'lembur' && (p.ada_biasa || !p.ada_panggilan)" class="tag-biasa">Biasa</span>
                         <span v-if="p.jenis === 'lembur' && p.ada_panggilan" class="tag-panggilan">Panggilan</span>
                       </div>
 
                       <div class="meta">
                         {{ rentang(p) }}
-                        <template v-if="p.jenis === 'lembur' && !p.ada_panggilan"> · Biasa</template>
                         · {{ p.tipe === "kolektif" ? `Kolektif (${p.jumlah_karyawan} orang)` : "Mandiri" }}
                         <template v-if="!p.saya_pengaju">
                           · Pengaju: {{ formatNama(p.pengaju_nama) || p.pengaju_nik }}
@@ -267,6 +267,7 @@ import StatusBadge from "@/components/StatusBadge.vue";
 import {
   BULAN_PENUH,
   OPSI_PERIODE,
+  formatDaftarTanggalDMY,
   formatNama,
   formatRentangDMY,
   formatTanggalDMY,
@@ -278,7 +279,9 @@ const opsiStatus = [
   { value: "menunggu_manager", label: "Menunggu Manager" },
   { value: "menunggu_hrd", label: "Menunggu HRD" },
   { value: "diterima", label: "Diterima" },
+  { value: "sebagian", label: "Diterima Sebagian" },
   { value: "ditolak", label: "Ditolak" },
+  { value: "dibatalkan", label: "Dibatalkan" },
 ];
 
 const ketEl = ref<HTMLElement | null>(null);
@@ -364,6 +367,9 @@ function waktu(v: any) {
   return `${Number(m[3])} ${BULAN_PENUH[Number(m[2]) - 1]} ${m[1]} ${m[4]}:${m[5]}`;
 }
 function rentang(p: any) {
+  if (Array.isArray(p.tanggal_list) && p.tanggal_list.length > 0) {
+    return formatDaftarTanggalDMY(p.tanggal_list);
+  }
   return formatRentangDMY(p.tanggal_mulai, p.tanggal_akhir);
 }
 
@@ -378,11 +384,43 @@ function edit(p: any) {
   });
 }
 
+let sedangSinkronQuery = false;
+
+function sinkronQuery(targetPage: number) {
+  const q: Record<string, string> = {};
+  if (tab.value === "dokumen") {
+    q.tab = "dokumen";
+    q.jenis = jenisDokumen.value;
+  } else {
+    if (jenis.value !== "semua") q.jenis = jenis.value;
+    if (filter.value.status) q.status = filter.value.status;
+    if (filter.value.kode) q.kode = filter.value.kode;
+    if (filter.value.dari) q.dari = filter.value.dari;
+    if (filter.value.sampai) q.sampai = filter.value.sampai;
+  }
+  if (targetPage > 1) q.page = String(targetPage);
+  const sama =
+    String(route.query.tab || "") === (q.tab || "") &&
+    String(route.query.jenis || "") === (q.jenis || "") &&
+    String(route.query.status || "") === (q.status || "") &&
+    String(route.query.kode || "") === (q.kode || "") &&
+    String(route.query.dari || "") === (q.dari || "") &&
+    String(route.query.sampai || "") === (q.sampai || "") &&
+    String(route.query.page || "") === (q.page || "");
+  if (!sama) {
+    sedangSinkronQuery = true;
+    void router.replace({ query: q }).finally(() => {
+      sedangSinkronQuery = false;
+    });
+  }
+}
+
 async function muatPengajuan(hal?: unknown) {
   const target = typeof hal === "number" && hal > 0 ? hal : 1;
   memuat.value = true;
   galat.value = "";
   halamanPengajuan.value = target;
+  sinkronQuery(target);
   try {
     const params: Record<string, unknown> = {
       jenis: jenis.value,
@@ -476,18 +514,28 @@ function terapkanQuery() {
   } else {
     jenis.value = "semua";
   }
+  filter.value = {
+    status: String(route.query.status || ""),
+    kode: String(route.query.kode || ""),
+    dari: String(route.query.dari || ""),
+    sampai: String(route.query.sampai || ""),
+  };
+  return Math.max(1, parseInt(String(route.query.page || "1"), 10) || 1);
 }
 
 onMounted(() => {
-  terapkanQuery();
-  muat();
+  const halAwal = terapkanQuery();
+  if (tab.value === "dokumen") void muatDokumen(halAwal);
+  else void muatPengajuan(halAwal);
 });
 
 watch(
   () => [route.query.tab, route.query.jenis],
   () => {
-    terapkanQuery();
-    muat();
+    if (sedangSinkronQuery) return;
+    const halAwal = terapkanQuery();
+    if (tab.value === "dokumen") void muatDokumen(halAwal);
+    else void muatPengajuan(halAwal);
   }
 );
 </script>

@@ -233,12 +233,34 @@ onUnmounted(() => document.removeEventListener("keydown", onKeydown));
   font-family: inherit;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast),
+    box-shadow var(--transition-fast),
+    transform 120ms var(--ease-spring);
 }
 
-.fs-trigger:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
+.fs-trigger svg {
+  transition: transform 180ms var(--ease-spring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fs-trigger:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    transform: translateY(-1px) scale(1.01);
+    box-shadow: 0 6px 14px -6px rgba(15, 44, 82, 0.22);
+  }
+
+  .fs-trigger:hover svg {
+    transform: translateY(1px);
+  }
+}
+
+.fs-trigger:active {
+  transform: scale(0.96);
+  box-shadow: none;
 }
 
 .fs-trigger.has-active {

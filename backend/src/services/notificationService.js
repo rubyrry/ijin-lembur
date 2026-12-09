@@ -103,7 +103,7 @@ function peranPenerimaRantai(r, nik, isMgrUser) {
     return isMgrUser ? 'manager' : 'atasan'
 }
 
-/** Item keputusan untuk pengaju, semua NIK terdaftar, serta seluruh rantai atasan/manager saat HRD bypass. */
+/** Item keputusan untuk pengaju, peserta terkait (`pa_nik`), serta rantai atasan/manager saat HRD bypass. */
 async function itemKeputusan(conn, { nik, cfg, bawahanList, isMgrUser }) {
     const nikStr = String(nik)
     const bawahanCond = bawahanList.length
@@ -123,6 +123,7 @@ async function itemKeputusan(conn, { nik, cfg, bawahanList, isMgrUser }) {
         cfg.key,
         nikStr,
         cfg.key,
+        nikStr,
         nikStr,
         nikStr,
         cfg.key,
@@ -152,10 +153,10 @@ async function itemKeputusan(conn, { nik, cfg, bawahanList, isMgrUser }) {
          LEFT JOIN tjabatan jb ON jb.jab_kode = k.kar_jab_kode
          WHERE a.pa_jenis = ?
            AND a.pa_tahap <> 'batal'
+           AND COALESCE(a.pa_by, '') <> ?
            AND a.pa_pada >= DATE_SUB(NOW(), INTERVAL 30 DAY)
            AND (h.\`${cfg.pengaju}\` = ?
-                OR EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
-                           WHERE d.\`${cfg.tiket}\` = a.pa_tiket AND d.\`${cfg.nik}\` = ?)
+                OR a.pa_nik = ?
                 OR (a.pa_tahap = 'hrd'
                     AND NOT ${pengajuMgrSql}
                     AND NOT ${adaManagerSql}
@@ -196,13 +197,13 @@ async function itemKeputusan(conn, { nik, cfg, bawahanList, isMgrUser }) {
         let nomorDokumen = null
         if (Number(r.status_header) === 1 || String(r.tahap) === 'hrd') {
             if (setuju) {
+                const dokCol = cfg.key === 'ijin' ? 'pj_ij_nomor' : 'pl_lem_nomor'
+                const filterNik = untuk === 'peserta' ? `AND \`${cfg.nik}\` = ?` : ''
+                const dokParams = untuk === 'peserta' ? [r.tiket, nikStr] : [r.tiket]
                 const [dok] = await conn.query(
-                    cfg.key === 'ijin'
-                        ? `SELECT pj_ij_nomor AS nomor FROM tpengajuan_ijin_dtl
-                           WHERE pj_tiket = ? AND pj_ij_nomor IS NOT NULL LIMIT 1`
-                        : `SELECT pl_lem_nomor AS nomor FROM tpengajuan_lembur_dtl
-                           WHERE pl_tiket = ? AND pl_lem_nomor IS NOT NULL LIMIT 1`,
-                    [r.tiket]
+                    `SELECT \`${dokCol}\` AS nomor FROM \`${cfg.dtl}\`
+                     WHERE \`${cfg.tiket}\` = ? ${filterNik} AND \`${dokCol}\` IS NOT NULL LIMIT 1`,
+                    dokParams
                 )
                 nomorDokumen = dok[0]?.nomor || null
             }

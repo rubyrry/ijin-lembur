@@ -51,7 +51,9 @@
     <section
       v-if="punyaApproval && !memuatRingkasan && totalApproval > 0"
       class="approval-focus"
+      :class="{ 'is-clickable': !!tujuanApprovalTunggal }"
       aria-label="Antrean persetujuan menunggu tindakan"
+      @click="bukaApprovalDariKartu($event)"
     >
       <div class="af-main">
         <div class="af-badge-icon" aria-hidden="true">
@@ -280,7 +282,7 @@
                 <p v-if="item.jenis_nama" class="cell-sub">{{ item.jenis_nama }}</p>
               </td>
               <td class="tabular-nums">
-                <span class="cell-date">{{ formatRentang(item.tanggal_mulai, item.tanggal_akhir) }}</span>
+                <span class="cell-date">{{ formatRentang(item.tanggal_mulai, item.tanggal_akhir, item.tanggal_list) }}</span>
                 <p class="cell-sub">Dibuat {{ formatWaktuRingkas(item.tanggal_buat) }}</p>
               </td>
               <td>
@@ -327,7 +329,7 @@
               <p v-if="item.jenis_nama" class="act-card-kind">{{ item.jenis_nama }}</p>
 
               <div class="act-card-meta">
-                <span class="tabular-nums">{{ formatRentang(item.tanggal_mulai, item.tanggal_akhir) }}</span>
+                <span class="tabular-nums">{{ formatRentang(item.tanggal_mulai, item.tanggal_akhir, item.tanggal_list) }}</span>
                 <span aria-hidden="true">·</span>
                 <span>
                   {{ item.tipe === "kolektif" ? `Kolektif (${item.jumlah_karyawan} orang)` : "Mandiri" }}
@@ -351,12 +353,13 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 import api, { pesanError } from "@/api/axios";
 import { useToast } from "@/composables/useToast";
 import Icon from "@/components/Icons.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
-import { formatNama } from "@/utils/periode";
+import { formatNama, kelompokkanTanggalISO } from "@/utils/periode";
 
 interface AktivitasItem {
   jenis: "ijin" | "lembur";
@@ -368,6 +371,7 @@ interface AktivitasItem {
   tanggal_buat: string;
   tanggal_mulai: string | null;
   tanggal_akhir: string | null;
+  tanggal_list?: string[] | null;
   pengaju_nik: string;
   pengaju_nama: string | null;
   saya_pengaju: boolean;
@@ -375,6 +379,7 @@ interface AktivitasItem {
   jenis_nama: string | null;
 }
 
+const router = useRouter();
 const auth = useAuthStore();
 const toast = useToast();
 
@@ -411,6 +416,19 @@ const punyaApproval = computed(() => punyaAtasan.value || punyaManager.value);
 const jumlahAtasan = computed(() => Number(auth.dashboard?.perlu_persetujuan?.sebagai_atasan || 0));
 const jumlahManager = computed(() => Number(auth.dashboard?.perlu_persetujuan?.sebagai_manager || 0));
 const totalApproval = computed(() => jumlahAtasan.value + jumlahManager.value);
+const tujuanApprovalTunggal = computed<"atasan" | "manager" | null>(() => {
+  const adaAtasan = punyaAtasan.value && jumlahAtasan.value > 0;
+  const adaManager = punyaManager.value && jumlahManager.value > 0;
+  if (adaAtasan && !adaManager) return "atasan";
+  if (adaManager && !adaAtasan) return "manager";
+  return null;
+});
+
+function bukaApprovalDariKartu(ev: MouseEvent) {
+  if (!tujuanApprovalTunggal.value) return;
+  if ((ev.target as HTMLElement | null)?.closest("a, button")) return;
+  router.push({ name: "approval", params: { peran: tujuanApprovalTunggal.value } });
+}
 
 const menungguAtasan = computed(() => {
   const s = auth.dashboard?.pengajuan_saya;
@@ -437,7 +455,15 @@ function formatTanggalPendek(tgl?: string | null): string {
   return `${Number(m[3])} ${BULAN_PENUH[Number(m[2]) - 1]} ${m[1]}`;
 }
 
-function formatRentang(mulai?: string | null, akhir?: string | null): string {
+function formatRentang(mulai?: string | null, akhir?: string | null, daftar?: string[] | null): string {
+  if (Array.isArray(daftar) && daftar.length > 0) {
+    const grup = kelompokkanTanggalISO(daftar);
+    if (grup.length > 0) {
+      return grup
+        .map(([a, b]) => (a === b ? formatTanggalPendek(a) : `${formatTanggalPendek(a)} s.d. ${formatTanggalPendek(b)}`))
+        .join(", ");
+    }
+  }
   if (!mulai) return "-";
   const a = String(mulai).slice(0, 10);
   const b = String(akhir || "").slice(0, 10);
@@ -617,6 +643,10 @@ onMounted(() => {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.approval-focus.is-clickable {
+  cursor: pointer;
 }
 
 .af-main {

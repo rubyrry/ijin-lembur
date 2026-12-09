@@ -3,17 +3,33 @@
     <div v-if="punyaKedua" class="tab-bar is-sliding" :class="{ 'is-second': peran === 'manager' }">
       <span class="tab-slider" aria-hidden="true" />
       <button type="button" :class="{ aktif: peran === 'atasan' }" @click="gantiPeran('atasan')">
-        Sebagai Atasan
+        <span>Sebagai Atasan</span>
+        <span v-if="ringkasanPeran.atasan > 0" class="tab-badge tabular-nums">
+          {{ ringkasanPeran.atasan > 99 ? "99+" : ringkasanPeran.atasan }}
+        </span>
       </button>
       <button type="button" :class="{ aktif: peran === 'manager' }" @click="gantiPeran('manager')">
-        Sebagai Manager
+        <span>Sebagai Manager</span>
+        <span v-if="ringkasanPeran.manager > 0" class="tab-badge tabular-nums">
+          {{ ringkasanPeran.manager > 99 ? "99+" : ringkasanPeran.manager }}
+        </span>
       </button>
     </div>
 
     <div class="tab-bar is-sliding" :class="{ 'is-second': jenis === 'lembur', 'is-sub': punyaKedua }">
       <span class="tab-slider" aria-hidden="true" />
-      <button type="button" :class="{ aktif: jenis === 'ijin' }" @click="gantiJenis('ijin')">Izin</button>
-      <button type="button" :class="{ aktif: jenis === 'lembur' }" @click="gantiJenis('lembur')">Lembur</button>
+      <button type="button" :class="{ aktif: jenis === 'ijin' }" @click="gantiJenis('ijin')">
+        <span>Izin</span>
+        <span v-if="ringkasanJenis.ijin > 0" class="tab-badge tabular-nums">
+          {{ ringkasanJenis.ijin > 99 ? "99+" : ringkasanJenis.ijin }}
+        </span>
+      </button>
+      <button type="button" :class="{ aktif: jenis === 'lembur' }" @click="gantiJenis('lembur')">
+        <span>Lembur</span>
+        <span v-if="ringkasanJenis.lembur > 0" class="tab-badge tabular-nums">
+          {{ ringkasanJenis.lembur > 99 ? "99+" : ringkasanJenis.lembur }}
+        </span>
+      </button>
     </div>
 
     <div v-if="galat" class="notif notif-gagal">
@@ -90,13 +106,13 @@
               <span v-if="row.pengaju_pabrik" class="tiket-judul-sub">
                 · {{ row.pengaju_pabrik_nama || row.pengaju_pabrik }}
               </span>
+              <span v-if="jenis === 'lembur' && (row.ada_biasa || !row.ada_panggilan)" class="tag-biasa">Biasa</span>
               <span v-if="jenis === 'lembur' && row.ada_panggilan" class="tag-panggilan">Panggilan</span>
             </div>
 
             <div class="meta">
               {{ row.jenis_nama || (jenis === "ijin" ? "Izin" : "Lembur") }}
               · {{ rentangTanggal(row) }}
-              <template v-if="jenis === 'lembur' && !row.ada_panggilan"> · Biasa</template>
             </div>
 
             <div class="tiket-foot">
@@ -147,7 +163,13 @@ import AppPagination from "@/components/AppPagination.vue";
 import FilterSheet, { type FilterState } from "@/components/FilterSheet.vue";
 import Icon from "@/components/Icons.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
-import { OPSI_PERIODE, formatNama, formatRentangDMY, formatTanggalDMY } from "@/utils/periode";
+import {
+  OPSI_PERIODE,
+  formatDaftarTanggalDMY,
+  formatNama,
+  formatRentangDMY,
+  formatTanggalDMY,
+} from "@/utils/periode";
 
 const route = useRoute();
 const router = useRouter();
@@ -162,7 +184,9 @@ const galat = ref("");
 const halaman = ref(1);
 const totalHalaman = ref(1);
 const totalData = ref(0);
-const ringkasan = ref(0);
+const ringkasanJenis = ref({ ijin: 0, lembur: 0 });
+const ringkasanPeran = ref({ atasan: 0, manager: 0 });
+const ringkasan = computed(() => ringkasanJenis.value[jenis.value]);
 const ketEl = ref<HTMLElement | null>(null);
 const ketMultiline = ref(false);
 
@@ -183,6 +207,7 @@ const labelStatus: Record<string, string> = {
   menunggu_manager: "Menunggu Manager",
   menunggu_hrd: "Menunggu HRD",
   diterima: "Diterima",
+  sebagian: "Diterima Sebagian",
   ditolak: "Ditolak",
 };
 
@@ -191,6 +216,7 @@ const opsiStatus = computed(() => [
   ...(peran.value === "atasan" ? [{ value: "menunggu_manager", label: "Menunggu Manager" }] : []),
   { value: "menunggu_hrd", label: "Menunggu HRD" },
   { value: "diterima", label: "Diterima" },
+  { value: "sebagian", label: "Diterima Sebagian" },
   { value: "ditolak", label: "Ditolak" },
   { value: "all", label: "Semua status" },
 ]);
@@ -242,12 +268,57 @@ function statusLabel(row: any) {
   return row.pj_status_label || row.pl_status_label || statusDari(row);
 }
 function rentangTanggal(row: any) {
+  if (Array.isArray(row.tanggal_list) && row.tanggal_list.length > 0) {
+    return formatDaftarTanggalDMY(row.tanggal_list);
+  }
   return formatRentangDMY(row.tanggal_mulai, row.tanggal_akhir);
 }
 
 const PER_PAGE = 10;
 
-async function muat(hal?: unknown) {
+async function muatRingkasan() {
+  if (peran.value !== "atasan" && peran.value !== "manager") return;
+  try {
+    const daftarPeran = punyaKedua.value ? ["atasan", "manager"] : [peran.value];
+    const hasil = await Promise.all(
+      daftarPeran.map((p) => api.get(`/approval/${p}/ringkasan`).then((r) => [p, r.data.data?.[p]] as const))
+    );
+    const nextPeran = { ...ringkasanPeran.value };
+    for (const [p, d] of hasil) {
+      const ij = Number(d?.ijin || 0);
+      const lm = Number(d?.lembur || 0);
+      if (p === "atasan") nextPeran.atasan = ij + lm;
+      if (p === "manager") nextPeran.manager = ij + lm;
+      if (p === peran.value) {
+        ringkasanJenis.value = { ijin: ij, lembur: lm };
+      }
+    }
+    ringkasanPeran.value = nextPeran;
+  } catch {
+    /* abaikan gagal ringkasan */
+  }
+}
+
+function sinkronQuery(targetPage: number) {
+  const q: Record<string, string> = { jenis: jenis.value };
+  if (filter.value.status) q.status = filter.value.status;
+  if (filter.value.kode) q.kode = filter.value.kode;
+  if (filter.value.dari) q.dari = filter.value.dari;
+  if (filter.value.sampai) q.sampai = filter.value.sampai;
+  if (targetPage > 1) q.page = String(targetPage);
+  const sama =
+    String(route.query.jenis || "") === q.jenis &&
+    String(route.query.status || "") === (q.status || "") &&
+    String(route.query.kode || "") === (q.kode || "") &&
+    String(route.query.dari || "") === (q.dari || "") &&
+    String(route.query.sampai || "") === (q.sampai || "") &&
+    String(route.query.page || "") === (q.page || "");
+  if (!sama) {
+    void router.replace({ query: q });
+  }
+}
+
+async function muat(hal?: unknown, lewatiRingkasan = false) {
   if (peran.value !== "atasan" && peran.value !== "manager") {
     galat.value = "Peran approval tidak valid";
     return;
@@ -256,6 +327,7 @@ async function muat(hal?: unknown) {
   memuat.value = true;
   galat.value = "";
   halaman.value = target;
+  sinkronQuery(target);
   try {
     const params: Record<string, unknown> = {
       status: filter.value.status,
@@ -269,9 +341,8 @@ async function muat(hal?: unknown) {
     totalHalaman.value = Math.max(1, Number(data.data.pagination?.last_page || 1));
     totalData.value = Number(data.data.pagination?.total ?? rows.value.length);
 
-    if (target === 1) {
-      const ringkas = await api.get(`/approval/${peran.value}/ringkasan`);
-      ringkasan.value = Number(ringkas.data.data?.[peran.value]?.[jenis.value] || 0);
+    if (target === 1 && !lewatiRingkasan) {
+      await muatRingkasan();
     }
   } catch (err) {
     galat.value = pesanError(err);
@@ -281,6 +352,25 @@ async function muat(hal?: unknown) {
   } finally {
     memuat.value = false;
   }
+}
+
+async function muatAwal() {
+  const qJenis = String(route.query.jenis || "").toLowerCase();
+  const qStatus = String(route.query.status || "");
+  const qKode = String(route.query.kode || "");
+  const qDari = String(route.query.dari || "");
+  const qSampai = String(route.query.sampai || "");
+  const qPage = Math.max(1, parseInt(String(route.query.page || "1"), 10) || 1);
+  filter.value = { status: qStatus, kode: qKode, dari: qDari, sampai: qSampai };
+  await muatRingkasan();
+  if (qJenis === "ijin" || qJenis === "lembur") {
+    jenis.value = qJenis;
+  } else if (ringkasanJenis.value.ijin === 0 && ringkasanJenis.value.lembur > 0) {
+    jenis.value = "lembur";
+  } else {
+    jenis.value = "ijin";
+  }
+  await muat(qPage, true);
 }
 
 function pindahHalaman(hal: number) {
@@ -313,7 +403,7 @@ watch(peran, () => {
   ) {
     filter.value = { ...filter.value, status: "" };
   }
-  muat();
+  void muatAwal();
 });
-onMounted(muat);
+onMounted(muatAwal);
 </script>

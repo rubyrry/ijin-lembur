@@ -36,7 +36,7 @@ const STATUS_MAP: Record<string, { label: string; icon: string; tone: string }> 
   tolak: { label: "Ditolak", icon: "x-circle", tone: "tone-err" },
   dibatalkan: { label: "Dibatalkan", icon: "ban", tone: "tone-cancel" },
   batal: { label: "Dibatalkan", icon: "ban", tone: "tone-cancel" },
-  sebagian: { label: "Diproses Sebagian", icon: "info", tone: "tone-hrd" },
+  sebagian: { label: "Diterima Sebagian", icon: "info", tone: "tone-hrd" },
   menunggu: { label: "Menunggu", icon: "clock", tone: "tone-wait" },
 };
 

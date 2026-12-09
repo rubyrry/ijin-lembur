@@ -84,7 +84,7 @@ export const STATUS_LABEL = {
     diterima: 'Diterima',
     ditolak: 'Ditolak',
     dibatalkan: 'Dibatalkan',
-    sebagian: 'Sebagian Diproses',
+    sebagian: 'Diterima Sebagian',
 }
 
 /** Normalisasi `jenis` dari URL/body. */

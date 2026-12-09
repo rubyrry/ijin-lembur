@@ -1073,6 +1073,22 @@ input[type="reset"] {
   white-space: nowrap;
 }
 
+.rincian-baris {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+.badge-rincian {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
 .badge-menunggu {
   background: var(--status-wait-bg);
   color: var(--status-wait-text);
@@ -1162,18 +1178,26 @@ input[type="reset"] {
   color: var(--tag-lembur-text);
 }
 
-.tag-panggilan {
+.tag-panggilan,
+.tag-biasa {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-size: 10.5px;
+  font-weight: 600;
   line-height: 1.35;
-  background: var(--accent-amber-soft);
-  color: var(--accent-amber-text);
-  border: 1px solid var(--accent-amber-border);
   flex-shrink: 0;
+}
+
+.tag-panggilan {
+  background: var(--status-wait-bg);
+  color: var(--status-wait-text);
+}
+
+.tag-biasa {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
 }
 
 .tiket-card .atas {
@@ -1381,6 +1405,10 @@ input[type="reset"] {
 
 .tab-bar button {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 40px;
   padding: 8px 10px;
   border: none;
@@ -1500,6 +1528,40 @@ input[type="reset"] {
 :root[data-theme="dark"] .tab-bar.is-sub.is-sliding .tab-slider {
   background: #243852;
   border-color: #3a5272;
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.tab-bar:not(.is-sub) button.aktif .tab-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+:root[data-theme="dark"] .tab-badge {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+:root[data-theme="dark"] .tab-bar:not(.is-sub) button.aktif .tab-badge {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.34);
 }
 
 .ringkas-approval {
@@ -1771,10 +1833,23 @@ input[type="reset"] {
   background: var(--brand-soft);
   color: var(--brand-soft-text);
   border-radius: var(--radius-sm);
-  padding: 4px 10px;
+  padding: 5px 9px 5px 10px;
   font-size: 12px;
   font-weight: 700;
+  line-height: 1.25;
   margin: 0 6px 6px 0;
+  cursor: pointer;
+}
+
+.tag-nik-x {
+  flex-shrink: 0;
+  display: block;
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
+.tag-nik:hover .tag-nik-x {
+  opacity: 1;
 }
 
 .tautan-kecil {

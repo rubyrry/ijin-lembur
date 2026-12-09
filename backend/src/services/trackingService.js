@@ -140,9 +140,10 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
 
         const tanggalSelect =
             cfg.key === 'ijin'
-                ? 'h.`pj_ij_tanggal` AS tanggal_mulai, h.`pj_ij_tanggal2` AS tanggal_akhir'
+                ? 'h.`pj_ij_tanggal` AS tanggal_mulai, h.`pj_ij_tanggal2` AS tanggal_akhir, NULL AS tanggal_list'
                 : `(SELECT MIN(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_mulai,
-                   (SELECT MAX(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_akhir`
+                   (SELECT MAX(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_akhir,
+                   (SELECT GROUP_CONCAT(DISTINCT DATE_FORMAT(dt.\`pl_tanggal\`, '%Y-%m-%d') ORDER BY dt.\`pl_tanggal\` SEPARATOR ',') FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_list`
 
         const [rows] = await conn.query(
             `SELECT h.*, ${tanggalSelect},
@@ -162,7 +163,11 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                     ${cfg.key === 'lembur'
                         ? `EXISTS(SELECT 1 FROM tpengajuan_lembur_dtl d
                             WHERE d.pl_tiket = h.pl_tiket AND d.pl_panggilan = 1)`
-                        : '0'} AS ada_panggilan
+                        : '0'} AS ada_panggilan,
+                    ${cfg.key === 'lembur'
+                        ? `EXISTS(SELECT 1 FROM tpengajuan_lembur_dtl d
+                            WHERE d.pl_tiket = h.pl_tiket AND COALESCE(d.pl_panggilan, 0) = 0)`
+                        : '0'} AS ada_biasa
              FROM \`${cfg.header}\` h
              LEFT JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
              WHERE ${where.join(' AND ')}
@@ -183,6 +188,7 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                 tanggal_buat: r[cfg.tanggalBuat],
                 tanggal_mulai: teksTanggal(r.tanggal_mulai),
                 tanggal_akhir: teksTanggal(r.tanggal_akhir),
+                tanggal_list: r.tanggal_list ? String(r.tanggal_list).split(',').filter(Boolean) : null,
                 tanggal_pengajuan: teksTanggal(r[cfg.tanggal] || r.tanggal_mulai),
                 pengaju_nik: r[cfg.pengaju],
                 pengaju_nama: r.pengaju_nama,
@@ -191,6 +197,7 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                 jenis_nama: r.jenis_nama || null,
                 nomor_dokumen: r.nomor_dokumen || null,
                 ada_panggilan: cfg.key === 'lembur' ? Boolean(r.ada_panggilan) : false,
+                ada_biasa: cfg.key === 'lembur' ? Boolean(r.ada_biasa) : false,
                 bisa_edit:
                     ['menunggu_atasan', 'menunggu_manager'].includes(statusHeader) &&
                     String(r[cfg.pengaju]) === String(nik) &&

@@ -73,10 +73,11 @@
             <AppDateTimeInput v-model="form.tanggal" type="date" show-day required />
             <div v-if="cobaKirim && galatField.tanggal" class="field-error">{{ galatField.tanggal }}</div>
           </div>
-          <div class="field">
+          <div class="field" :class="{ 'is-error': !!galatField.tanggal2 }">
             <label>Tanggal Selesai</label>
             <AppDateTimeInput v-model="form.tanggal2" type="date" show-day />
-            <div class="bantuan">Kosongkan bila hanya 1 hari</div>
+            <div v-if="galatField.tanggal2" class="field-error">{{ galatField.tanggal2 }}</div>
+            <div v-else class="bantuan">Kosongkan bila hanya 1 hari</div>
           </div>
         </div>
       </template>
@@ -196,9 +197,14 @@
               :key="k.nik"
               class="tag-nik"
               role="button"
+              :aria-label="`Hapus ${formatNama(k.nama)} (${k.nik})`"
               @click="hapusNik(k.nik, $event)"
             >
-              {{ formatNama(k.nama) }} ({{ k.nik }}) ×
+              <span>{{ formatNama(k.nama) }} ({{ k.nik }})</span>
+              <svg class="tag-nik-x" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
             </span>
           </TransitionGroup>
           <span v-if="!dipilih.length" class="bantuan">Belum ada karyawan dipilih.</span>
@@ -537,6 +543,14 @@ const spesifikasi = computed(() => daftarJenis.value.find((j) => j.id === form.j
 const galatField = computed(() => ({
   jenis: !form.jenis_id ? "Jenis izin wajib dipilih." : "",
   tanggal: !form.tanggal ? "Tanggal wajib diisi." : "",
+  tanggal2:
+    tipe.value === "mandiri" && form.tanggal && form.tanggal2 && form.tanggal2 < form.tanggal
+      ? "Tanggal selesai lebih awal dari tanggal mulai."
+      : "",
+  jam2:
+    spesifikasi.value?.pakai_jam2 && form.jam && form.jam2 && form.jam2 < form.jam
+      ? "Jam akhir lebih awal dari jam mulai."
+      : "",
   pabrik:
     tipe.value === "kolektif" && (!filter.pabrik || !filter.departemen)
       ? "Data pabrik/departemen akun Anda belum lengkap."
@@ -948,6 +962,8 @@ const pakaiWaSubmit = computed(() => {
 async function kirim() {
   if (!formLengkap.value) {
     cobaKirim.value = true;
+    const pesanJamTgl = galatField.value.jam2 || galatField.value.tanggal2;
+    if (pesanJamTgl) toast.error(pesanJamTgl);
     await arahkanKeErrorPertama();
     return;
   }

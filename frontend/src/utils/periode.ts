@@ -116,6 +116,73 @@ export function formatRentangHariDMY(awal: unknown, akhir?: unknown): string {
     : formatTanggalHariDMY(a);
 }
 
+/**
+ * Kelompokkan daftar tanggal ISO (YYYY-MM-DD) menjadi rentang berurutan.
+ * Contoh: [09, 10, 11, 27] -> [["2026-12-09", "2026-12-11"], ["2026-12-27", "2026-12-27"]].
+ */
+export function kelompokkanTanggalISO(tanggals: unknown[]): [string, string][] {
+  const unik = [
+    ...new Set(
+      tanggals
+        .map((v) => String(v || "").trim().slice(0, 10))
+        .filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s))
+    ),
+  ].sort();
+  if (unik.length === 0) return [];
+
+  const keHari = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return Math.round(Date.UTC(y, m - 1, d) / 86_400_000);
+  };
+
+  const hasil: [string, string][] = [];
+  let awal = unik[0];
+  let akhir = unik[0];
+  let hariAkhir = keHari(unik[0]);
+
+  for (let i = 1; i < unik.length; i++) {
+    const t = unik[i];
+    const h = keHari(t);
+    if (h === hariAkhir + 1) {
+      akhir = t;
+      hariAkhir = h;
+    } else {
+      hasil.push([awal, akhir]);
+      awal = t;
+      akhir = t;
+      hariAkhir = h;
+    }
+  }
+  hasil.push([awal, akhir]);
+  return hasil;
+}
+
+export function formatDaftarTanggalISO(tanggals: unknown[]): string {
+  const grup = kelompokkanTanggalISO(tanggals);
+  if (grup.length === 0) return "-";
+  return grup.map(([a, b]) => (a === b ? a : `${a} s.d. ${b}`)).join(", ");
+}
+
+export function formatDaftarTanggalDMY(tanggals: unknown[]): string {
+  const grup = kelompokkanTanggalISO(tanggals);
+  if (grup.length === 0) return "-";
+  return grup
+    .map(([a, b]) => (a === b ? formatTanggalDMY(a) : `${formatTanggalDMY(a)} s.d. ${formatTanggalDMY(b)}`))
+    .join(", ");
+}
+
+export function formatDaftarTanggalHariDMY(tanggals: unknown[]): string {
+  const grup = kelompokkanTanggalISO(tanggals);
+  if (grup.length === 0) return "-";
+  if (grup.length === 1) {
+    const [a, b] = grup[0];
+    return formatRentangHariDMY(a, b);
+  }
+  return grup
+    .map(([a, b]) => (a === b ? formatTanggalDMY(a) : `${formatTanggalDMY(a)} s.d. ${formatTanggalDMY(b)}`))
+    .join(", ");
+}
+
 export function rentangPeriode(
   kode: KodePeriode,
   now = new Date()

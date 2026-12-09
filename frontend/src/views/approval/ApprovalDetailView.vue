@@ -63,6 +63,10 @@
           <span class="k">Alasan</span>
           <span class="v">{{ data.pj_alasan }}</span>
         </div>
+        <div v-if="diajukanPada" class="profil-baris">
+          <span class="k">Diajukan</span>
+          <span class="v">{{ formatWaktuPada(diajukanPada) }}</span>
+        </div>
       </div>
 
       <div v-if="statusValue === 'dibatalkan'" class="notif notif-info" role="alert">
@@ -191,18 +195,18 @@
           <div v-if="k.jabatan || k.bagian" class="ket">
             {{ k.jabatan || "-" }} · {{ k.bagian || "-" }}
           </div>
-          <div v-for="(r, i) in k.rincian || []" :key="i" class="ket">
-            {{ teksTanggalRincian(r) }}
-            <span v-if="teksJamRincian(r)"> · {{ teksJamRincian(r) }}</span>
+          <div v-for="(r, i) in k.rincian || []" :key="i" class="ket rincian-baris">
+            <span>
+              {{ teksTanggalRincian(r) }}<template v-if="teksJamRincian(r)"> · {{ teksJamRincian(r) }}</template>
+            </span>
             <span
               v-if="jenis === 'lembur'"
-              class="badge"
+              class="badge badge-rincian"
               :class="r.panggilan ? 'badge-menunggu' : 'badge-netral'"
-              style="margin-left: 4px"
             >
               {{ r.panggilan ? "Panggilan" : "Biasa" }}
             </span>
-            <span v-if="r.keterangan"> · {{ r.keterangan }}</span>
+            <span v-if="r.keterangan">· {{ r.keterangan }}</span>
           </div>
           <div v-if="k.nomor_dokumen" class="ket">Dokumen: {{ k.nomor_dokumen }}</div>
           <span v-if="statusKaryawan(k.nik)" class="badge" :class="badgeKaryawan(k.nik)">
@@ -384,7 +388,15 @@ import {
   labelTujuanWa,
   siapkanTabWhatsapp,
 } from "@/composables/useWhatsapp";
-import { BULAN_PENUH, formatNama, formatTanggalDMY, formatTanggalHariDMY } from "@/utils/periode";
+import {
+  BULAN_PENUH,
+  formatDaftarTanggalHariDMY,
+  formatDaftarTanggalISO,
+  formatNama,
+  formatRentangHariDMY,
+  formatTanggalDMY,
+  formatTanggalHariDMY,
+} from "@/utils/periode";
 
 const route = useRoute();
 const router = useRouter();
@@ -415,6 +427,9 @@ const modeTolak = ref(false);
 const proses = ref(false);
 
 const statusKey = computed(() => (jenis.value === "ijin" ? "pj_status" : "pl_status"));
+const diajukanPada = computed(() =>
+  data.value ? (jenis.value === "ijin" ? data.value.pj_tanggal_buat : data.value.pl_tanggal_buat) : null
+);
 const dieditPada = computed(() =>
   data.value ? (jenis.value === "ijin" ? data.value.pj_diedit_pada : data.value.pl_diedit_pada) : null
 );
@@ -528,15 +543,15 @@ const daftarTanggal = computed(() => {
 const teksTanggalIso = computed(() => {
   const t = daftarTanggal.value;
   if (t.length === 0) return "-";
+  if (jenis.value === "lembur") return formatDaftarTanggalISO(t);
   return t.length === 1 ? t[0] : `${t[0]} s.d. ${t[t.length - 1]}`;
 });
 
 const teksTanggal = computed(() => {
   const t = daftarTanggal.value;
   if (t.length === 0) return "-";
-  return t.length === 1
-    ? formatTanggalHariDMY(t[0])
-    : `${formatTanggalHariDMY(t[0])} s.d. ${formatTanggalHariDMY(t[t.length - 1])}`;
+  if (jenis.value === "lembur") return formatDaftarTanggalHariDMY(t);
+  return formatRentangHariDMY(t[0], t[t.length - 1]);
 });
 
 const teksJam = computed(() => {
@@ -555,7 +570,12 @@ const teksJam = computed(() => {
       if (a || b) unik.add(a && b ? `${a} - ${b}` : a || b);
     }
   }
-  return [...unik].join(", ");
+  if (unik.size > 1) {
+    return data.value.pl_tipe === "kolektif"
+      ? "Berbeda per karyawan"
+      : "Berbeda per jadwal";
+  }
+  return [...unik][0] || "";
 });
 
 function teksTanggalRincian(r: any) {

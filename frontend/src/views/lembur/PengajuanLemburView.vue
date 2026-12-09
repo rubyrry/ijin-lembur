@@ -323,10 +323,17 @@
               </Transition>
             </div>
 
-            <div class="field" :class="{ 'is-error': cobaKirim && !b.tanggal }" style="margin-bottom:8px">
+            <div
+              class="field"
+              :class="{ 'is-error': (cobaKirim && !b.tanggal) || (!!b.tanggal && tanggalDuplikatSet.has(b.tanggal)) }"
+              style="margin-bottom:8px"
+            >
               <label class="wajib">Tanggal</label>
               <AppDateTimeInput v-model="b.tanggal" type="date" show-day required />
               <div v-if="cobaKirim && !b.tanggal" class="field-error">Tanggal wajib diisi.</div>
+              <div v-else-if="b.tanggal && tanggalDuplikatSet.has(b.tanggal)" class="field-error">
+                Tanggal ini dimasukkan lebih dari sekali.
+              </div>
             </div>
 
             <div class="jam-sebaris">
@@ -455,7 +462,7 @@ import AppSelect from "@/components/AppSelect.vue";
 import AppDateTimeInput from "@/components/AppDateTimeInput.vue";
 import KaryawanPickerModal, { type KaryawanPickerItem } from "@/components/KaryawanPickerModal.vue";
 import HasilPecahTiketCard, { type ItemHasilPecah } from "@/components/HasilPecahTiketCard.vue";
-import { formatNama, formatTanggalDMY, tanggalHariIni } from "@/utils/periode";
+import { formatDaftarTanggalISO, formatNama, formatTanggalDMY, tanggalHariIni } from "@/utils/periode";
 import { serpihanHapus } from "@/utils/serpihan";
 
 const route = useRoute();
@@ -611,13 +618,31 @@ const infoAutoAcc = computed(() => {
   return `Persetujuan Anda otomatis disetujui (${g.auto_acc_count} karyawan) — langsung diteruskan ke ${tujuan}.`;
 });
 
+const tanggalDuplikatSet = computed(() => {
+  const duplikat = new Set<string>();
+  if (tipe.value !== "mandiri") return duplikat;
+  const sudah = new Set<string>();
+  for (const b of baris.value) {
+    const t = String(b.tanggal || "").trim();
+    if (!t) continue;
+    if (sudah.has(t)) duplikat.add(t);
+    else sudah.add(t);
+  }
+  return duplikat;
+});
+
 const formLengkap = computed(() => {
   if (baris.value.length === 0) return false;
   if (tipe.value === "kolektif") {
     if (!tanggalKolektif.value || !filter.pabrik || !filter.departemen) return false;
-    return baris.value.every((b) => !!b.nik && !!b.jam_mulai && !!b.jam_akhir);
+    return baris.value.every(
+      (b) => !!b.nik && !!b.jam_mulai && !!b.jam_akhir && !jamLebihAwal(b.jam_mulai, b.jam_akhir)
+    );
   }
-  return baris.value.every((b) => !!b.tanggal && !!b.jam_mulai && !!b.jam_akhir);
+  if (tanggalDuplikatSet.value.size > 0) return false;
+  return baris.value.every(
+    (b) => !!b.tanggal && !!b.jam_mulai && !!b.jam_akhir && !jamLebihAwal(b.jam_mulai, b.jam_akhir)
+  );
 });
 
 const tujuanWa = computed(() => {
@@ -1011,6 +1036,11 @@ const pakaiWaSubmit = computed(() => {
 async function kirim() {
   if (!formLengkap.value) {
     cobaKirim.value = true;
+    if (tanggalDuplikatSet.value.size > 0) {
+      toast.error("Tanggal lembur tidak boleh dimasukkan lebih dari sekali.");
+    } else if (baris.value.some((b) => jamLebihAwal(b.jam_mulai, b.jam_akhir))) {
+      toast.error("Jam akhir lebih awal dari jam mulai.");
+    }
     await arahkanKeErrorPertama();
     return;
   }
@@ -1064,11 +1094,8 @@ async function kirim() {
       return;
     }
 
-    const semuaTgl = detail.map((d) => d.tanggal).filter(Boolean).sort();
-    const rentangTgl =
-      semuaTgl.length > 1 && semuaTgl[0] !== semuaTgl[semuaTgl.length - 1]
-        ? `${semuaTgl[0]} s.d. ${semuaTgl[semuaTgl.length - 1]}`
-        : semuaTgl[0] || "-";
+    const semuaTgl = detail.map((d) => d.tanggal).filter(Boolean);
+    const rentangTgl = formatDaftarTanggalISO(semuaTgl);
     const tiketList = Array.isArray(data.data?.tiket_list) ? data.data.tiket_list : [];
     if (tiketList.length > 1) {
       if (tabWa && !tabWa.closed) tabWa.close();

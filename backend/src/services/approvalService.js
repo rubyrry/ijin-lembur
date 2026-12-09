@@ -12,6 +12,7 @@ import {
 import {
     telusuriRantaiTiket,
     cariAtasanBerikutnya,
+    daftarBawahanRantai,
     labelTahapDinamis,
 } from '../helpers/rantaiAtasan.js'
 
@@ -144,12 +145,16 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
             where.push(`h.\`${cfg.status}\` = ?`)
             params.push(pakaiStatus)
         }
+        const bawahanList = await daftarBawahanRantai(conn, nikStr)
+        const bawahanSql = bawahanList.length
+            ? ` OR EXISTS (SELECT 1 FROM \`${cfg.dtl}\` db WHERE db.\`${cfg.tiket}\` = h.\`${cfg.tiket}\` AND db.\`${cfg.nik}\` IN (${inClause(bawahanList)}))`
+            : ''
         where.push(
             `(h.\`${cfg.approverNik}\` = ?
               OR EXISTS (SELECT 1 FROM tpengajuan_approval ap
-                         WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\` AND ap.pa_by = ? AND ap.pa_tahap <> 'batal'))`
+                         WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\` AND ap.pa_by = ? AND ap.pa_tahap <> 'batal')${bawahanSql})`
         )
-        params.push(nikStr, cfg.key, nikStr)
+        params.push(nikStr, cfg.key, nikStr, ...bawahanList)
     }
 
     const tglDari = /^\d{4}-\d{2}-\d{2}$/.test(String(dari || '')) ? String(dari) : ''
@@ -171,9 +176,10 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
 
     const tanggalSelect =
         cfg.key === 'ijin'
-            ? 'h.`pj_ij_tanggal` AS tanggal_mulai, h.`pj_ij_tanggal2` AS tanggal_akhir'
+            ? 'h.`pj_ij_tanggal` AS tanggal_mulai, h.`pj_ij_tanggal2` AS tanggal_akhir, NULL AS tanggal_list'
             : `(SELECT MIN(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_mulai,
-               (SELECT MAX(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_akhir`
+               (SELECT MAX(dt.\`pl_tanggal\`) FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_akhir,
+               (SELECT GROUP_CONCAT(DISTINCT DATE_FORMAT(dt.\`pl_tanggal\`, '%Y-%m-%d') ORDER BY dt.\`pl_tanggal\` SEPARATOR ',') FROM \`${cfg.dtl}\` dt WHERE dt.\`${cfg.tiket}\` = h.\`${cfg.tiket}\`) AS tanggal_list`
 
     const [cnt] = await conn.query(
         `SELECT COUNT(*) AS c FROM \`${cfg.header}\` h ${joinPengaju} WHERE ${where.join(' AND ')}`,
@@ -197,7 +203,11 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
                 ${cfg.key === 'lembur'
                     ? `EXISTS(SELECT 1 FROM tpengajuan_lembur_dtl d
                         WHERE d.pl_tiket = h.pl_tiket AND d.pl_panggilan = 1)`
-                    : '0'} AS ada_panggilan
+                    : '0'} AS ada_panggilan,
+                ${cfg.key === 'lembur'
+                    ? `EXISTS(SELECT 1 FROM tpengajuan_lembur_dtl d
+                        WHERE d.pl_tiket = h.pl_tiket AND COALESCE(d.pl_panggilan, 0) = 0)`
+                    : '0'} AS ada_biasa
          FROM \`${cfg.header}\` h ${joinPengaju}
          WHERE ${where.join(' AND ')}
          ORDER BY h.\`${cfg.tanggalBuat}\` DESC
@@ -208,6 +218,8 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
     for (const r of rows) {
         r[`${cfg.status}_label`] = STATUS_LABEL[r[cfg.status]] || r[cfg.status]
         r.ada_panggilan = cfg.key === 'lembur' ? Boolean(r.ada_panggilan) : false
+        r.ada_biasa = cfg.key === 'lembur' ? Boolean(r.ada_biasa) : false
+        r.tanggal_list = r.tanggal_list ? String(r.tanggal_list).split(',').filter(Boolean) : null
         r.approver_level = Number(r[cfg.approverLevel] || 1)
     }
 

@@ -285,20 +285,18 @@
           <span class="badge badge-menunggu" v-if="k.nomor_dokumen">Dokumen</span>
         </div>
         <div class="meta">{{ k.nik }} · {{ k.jabatan || "-" }} · {{ k.bagian || "-" }}</div>
-        <div v-for="(r, i) in k.rincian || []" :key="i" class="meta">
-          {{ formatTanggalDMY(r.tanggal) }}
-          <span v-if="formatRentangJam(r.jam_mulai, r.jam_akhir)">
-            · {{ formatRentangJam(r.jam_mulai, r.jam_akhir) }}
+        <div v-for="(r, i) in k.rincian || []" :key="i" class="meta rincian-baris">
+          <span>
+            {{ formatTanggalDMY(r.tanggal) }}<template v-if="formatRentangJam(r.jam_mulai, r.jam_akhir)"> · {{ formatRentangJam(r.jam_mulai, r.jam_akhir) }}</template>
           </span>
           <span
             v-if="jenis === 'lembur'"
-            class="badge"
+            class="badge badge-rincian"
             :class="r.panggilan ? 'badge-menunggu' : 'badge-netral'"
-            style="margin-left: 4px"
           >
             {{ r.panggilan ? "Panggilan" : "Biasa" }}
           </span>
-          <span v-if="r.keterangan"> · {{ r.keterangan }}</span>
+          <span v-if="r.keterangan">· {{ r.keterangan }}</span>
         </div>
         <div class="meta" v-if="k.nomor_dokumen">Dokumen: {{ k.nomor_dokumen }}</div>
       </div>
@@ -384,7 +382,13 @@ import StatusBadge from "@/components/StatusBadge.vue";
 import { useAuthStore } from "@/stores/auth";
 import { buatUrlWhatsapp, labelTujuanWa } from "@/composables/useWhatsapp";
 import { usePratinjauLampiran } from "@/composables/usePratinjauLampiran";
-import { formatNama, formatRentangHariDMY, formatTanggalDMY } from "@/utils/periode";
+import {
+  formatDaftarTanggalHariDMY,
+  formatDaftarTanggalISO,
+  formatNama,
+  formatRentangHariDMY,
+  formatTanggalDMY,
+} from "@/utils/periode";
 
 const route = useRoute();
 const router = useRouter();
@@ -410,15 +414,32 @@ const daftarLampiran = computed<any[]>(() => {
 const statusTiket = computed(() =>
   String(data.value?.status || data.value?.pj_status || data.value?.pl_status || "")
 );
+const semuaTanggalLembur = computed<string[]>(() => {
+  if (jenis.value !== "lembur") return [];
+  const list: string[] = [];
+  for (const k of daftar.value) {
+    for (const r of k.rincian || []) {
+      const t = String(r.tanggal || "").slice(0, 10);
+      if (t) list.push(t);
+    }
+  }
+  return list;
+});
 const rentangIso = computed(() => {
+  if (jenis.value === "lembur" && semuaTanggalLembur.value.length > 0) {
+    return formatDaftarTanggalISO(semuaTanggalLembur.value);
+  }
   const a = String(data.value?.tanggal_mulai || "").slice(0, 10);
   const b = String(data.value?.tanggal_akhir || "").slice(0, 10);
   if (!a) return "-";
   return b && b !== a ? `${a} s.d. ${b}` : a;
 });
-const rentang = computed(() =>
-  formatRentangHariDMY(data.value?.tanggal_mulai, data.value?.tanggal_akhir)
-);
+const rentang = computed(() => {
+  if (jenis.value === "lembur" && semuaTanggalLembur.value.length > 0) {
+    return formatDaftarTanggalHariDMY(semuaTanggalLembur.value);
+  }
+  return formatRentangHariDMY(data.value?.tanggal_mulai, data.value?.tanggal_akhir);
+});
 const bisaBagikanWa = computed(() => {
   if (!data.value) return false;
   const st = String(data.value.status || data.value.pj_status || data.value.pl_status || "");
@@ -458,7 +479,12 @@ const teksJam = computed(() => {
       if (a || b) unik.add(a && b ? `${a} - ${b}` : a || b);
     }
   }
-  return [...unik].join(", ");
+  if (unik.size > 1) {
+    return data.value.pl_tipe === "kolektif"
+      ? "Berbeda per karyawan"
+      : "Berbeda per jadwal";
+  }
+  return [...unik][0] || "";
 });
 const KETERANGAN: Record<number, string> = { 0: "Sakit", 1: "Ijin", 2: "Alpha", 3: "Lain Lain" };
 const keterangan = computed(() => {
