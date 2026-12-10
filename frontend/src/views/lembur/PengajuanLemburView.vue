@@ -164,7 +164,7 @@
             </div>
             <label class="lembur-check">
               <input v-model="bawaan.panggilan" type="checkbox" />
-              <span>Panggil (lembur dipanggil)</span>
+              <span>Panggilan</span>
             </label>
             <button
               v-if="baris.length > 0"
@@ -267,7 +267,7 @@
 
               <label class="lembur-check">
                 <input v-model="b.panggilan" type="checkbox" />
-                <span>Panggil (lembur dipanggil)</span>
+                <span>Panggilan</span>
               </label>
             </div>
           </TransitionGroup>
@@ -372,7 +372,7 @@
 
             <label class="lembur-check">
               <input v-model="b.panggilan" type="checkbox" />
-              <span>Panggil (lembur dipanggil)</span>
+              <span>Panggilan</span>
             </label>
           </div>
         </TransitionGroup>

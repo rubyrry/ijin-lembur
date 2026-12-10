@@ -32,7 +32,7 @@
             <StatusBadge
               size="sm"
               :status="statusTiket"
-              :label="statusTiket === 'dibatalkan' ? (sayaPengaju ? 'Dibatalkan oleh Anda' : 'Dibatalkan') : data.status_label"
+              :label="statusTiket === 'dibatalkan' ? (data.dibatalkan_oleh_hrd ? 'Dibatalkan oleh HRD' : 'Dibatalkan oleh Pengaju') : data.status_label"
             />
           </div>
           <div class="detail-head-tiket">{{ data.tiket }}</div>
@@ -95,13 +95,21 @@
       </div>
 
       <div v-if="statusTiket === 'dibatalkan'" class="notif notif-info">
-        Pengajuan ini telah <strong>dibatalkan oleh {{ sayaPengaju ? "Anda" : "pengaju" }}</strong>.
-        <div v-if="data.batal_alasan" style="margin-top: 4px">
-          Alasan pembatalan: <strong>{{ data.batal_alasan }}</strong>
-        </div>
-        <div style="margin-top: 4px">
-          Bila sebelumnya sudah mengirim pesan via WhatsApp, pastikan atasan juga sudah dikabari.
-        </div>
+        <template v-if="data.dibatalkan_oleh_hrd">
+          Pengajuan ini telah <strong>dibatalkan oleh HRD</strong>.
+          <div v-if="data.batal_alasan" style="margin-top: 4px">
+            Alasan pembatalan: <strong>{{ data.batal_alasan }}</strong>
+          </div>
+        </template>
+        <template v-else>
+          Pengajuan ini telah <strong>dibatalkan oleh pengaju</strong>.
+          <div v-if="data.batal_alasan" style="margin-top: 4px">
+            Alasan pembatalan: <strong>{{ data.batal_alasan }}</strong>
+          </div>
+          <div style="margin-top: 4px">
+            Bila sebelumnya sudah mengirim pesan via WhatsApp, pastikan atasan juga sudah dikabari.
+          </div>
+        </template>
       </div>
       <div v-else-if="data.bisa_edit" class="notif notif-info">
         Pengajuan masih <strong>menunggu {{ statusTiket === "menunggu_manager" ? "Manager" : "Atasan" }}</strong> dan belum diproses. Anda dapat

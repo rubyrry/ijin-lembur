@@ -355,10 +355,29 @@ export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
         pa_tahap_label: labelTahapDinamis(a.pa_tahap, rantaiInfo.rantai),
     }))
 
+    const [batalRows] = await conn.query(
+        `SELECT pa_catatan AS alasan, pa_by AS oleh
+         FROM tpengajuan_approval
+         WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap = 'batal'
+         ORDER BY pa_pada DESC LIMIT 1`,
+        [cfg.key, tiket]
+    )
+
+    const dibatalkanOlehHrd = Boolean(
+        batalRows[0]?.oleh && String(batalRows[0].oleh) !== String(header[cfg.pengaju] || '')
+    )
+    const statusHeaderVal = String(header[cfg.status] || '')
+
     return {
         ...header,
         jenis_nama: jenisNama,
-        status_label: STATUS_LABEL[header[cfg.status]] || header[cfg.status],
+        status_label:
+            statusHeaderVal === 'dibatalkan'
+                ? (dibatalkanOlehHrd ? 'Dibatalkan oleh HRD' : 'Dibatalkan oleh Pengaju')
+                : (STATUS_LABEL[statusHeaderVal] || statusHeaderVal),
+        batal_alasan: batalRows[0]?.alasan || null,
+        batal_oleh: batalRows[0]?.oleh || null,
+        dibatalkan_oleh_hrd: dibatalkanOlehHrd,
         bisa_proses: bisaProses,
         tahap_aktif: tahapAktif,
         tahap_aktif_label: labelTahapDinamis(tahapAktif, rantaiInfo.rantai),

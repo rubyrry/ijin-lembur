@@ -87,7 +87,7 @@
                     <StatusBadge
                       size="sm"
                       :status="p.status"
-                      :label="p.status === 'dibatalkan' ? (p.saya_pengaju ? 'Dibatalkan oleh Anda' : 'Dibatalkan') : p.status_label"
+                      :label="p.status === 'dibatalkan' ? (p.dibatalkan_oleh_hrd ? 'Dibatalkan oleh HRD' : 'Dibatalkan oleh Pengaju') : p.status_label"
                     />
                   </div>
 

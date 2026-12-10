@@ -70,8 +70,19 @@
       </div>
 
       <div v-if="statusValue === 'dibatalkan'" class="notif notif-info" role="alert">
-        <strong>Dibatalkan Pengaju:</strong> Pengajuan ini telah dibatalkan oleh pengaju sehingga
-        tidak perlu diproses.
+        <template v-if="data?.dibatalkan_oleh_hrd">
+          <strong>Dibatalkan oleh HRD:</strong> Pengajuan ini telah dibatalkan oleh HRD sehingga tidak perlu diproses.
+          <div v-if="data?.batal_alasan" style="margin-top: 4px">
+            Alasan pembatalan: <strong>{{ data.batal_alasan }}</strong>
+          </div>
+        </template>
+        <template v-else>
+          <strong>Dibatalkan oleh Pengaju:</strong> Pengajuan ini telah dibatalkan oleh pengaju sehingga
+          tidak perlu diproses.
+          <div v-if="data?.batal_alasan" style="margin-top: 4px">
+            Alasan pembatalan: <strong>{{ data.batal_alasan }}</strong>
+          </div>
+        </template>
       </div>
       <div v-else-if="dieditPada" class="notif notif-peringatan" role="alert">
         <strong>Diperbarui Pengaju:</strong> Data pengajuan ini sempat diedit oleh pengaju pada

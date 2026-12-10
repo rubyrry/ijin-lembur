@@ -355,17 +355,9 @@ export const buatPengajuanIjin = async (req, res, next) => {
         const [jrows] = await conn.query('SELECT ji_id FROM tjenisijin WHERE ji_id = ?', [jenisId])
         if (jrows.length === 0) return error(res, 'Jenis izin tidak dikenal', 400)
 
-        // ── Aturan tanggal per mode ──
-        // Mandiri = ufrmIjin (V1): memakai rentang tanggal. Hari kerja > 3
-        //   (Sabtu dihitung, Minggu + tharilibur tidak) HANYA jadi peringatan
-        //   di frontend — tidak memblokir (keputusan: tanpa otorisasi).
-        // Kolektif = ufrmIjin2 (V2): SATU tanggal saja untuk seluruh batch dan
-        //   tanggal >= 3 hari DITOLAK — aturan modul HRIS yang tetap dipertahankan.
+        // Kolektif memakai satu tanggal untuk seluruh batch (tanpa pembatasan mundur tanggal).
         if (tipe === 'kolektif') {
             tanggal2 = tanggal
-            if ((await selisihHariTanpaLibur(conn, tanggal)) >= 3) {
-                return error(res, 'Tanggal terlalu lama tidak bisa menggunakan modul ini', 403)
-            }
         }
 
         // Lampiran bersifat opsional (bisa >1 foto); validasi kepemilikan & belum dipakai tiket lain.
@@ -1149,10 +1141,6 @@ export const editPengajuanIjin = async (req, res, next) => {
 
         if (tipe === 'kolektif') {
             tanggal2 = tanggal
-            if ((await selisihHariTanpaLibur(conn, tanggal)) >= 3) {
-                await conn.rollback()
-                return error(res, 'Tanggal terlalu lama tidak bisa menggunakan modul ini', 403)
-            }
         }
 
         // Lampiran opsional (multi-foto): sinkronkan tautan bila field dikirim.

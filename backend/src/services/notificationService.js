@@ -326,6 +326,73 @@ async function itemUbahHrd(conn, { nik, cfg, isMgrUser }) {
     })
 }
 
+/** Item penghapusan/pembatalan pengajuan oleh HRD untuk pengaju, peserta, approver aktif, dan yang sudah memproses. */
+async function itemDihapusHrd(conn, { nik, cfg, isMgrUser }) {
+    const nikStr = String(nik)
+    const [rows] = await conn.query(
+        `SELECT a.pa_tiket AS tiket,
+                a.pa_by AS oleh,
+                a.pa_catatan AS alasan,
+                DATE_FORMAT(a.pa_pada, '%Y-%m-%d %H:%i:%s') AS pada,
+                h.\`${cfg.pengaju}\` AS pengaju_nik,
+                k.kar_nama AS pengaju_nama,
+                EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
+                        WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\` AND d.\`${cfg.nik}\` = ?) AS adalah_peserta
+         FROM tpengajuan_approval a
+         INNER JOIN \`${cfg.header}\` h ON h.\`${cfg.tiket}\` = a.pa_tiket
+         LEFT JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
+         WHERE a.pa_jenis = ?
+           AND a.pa_tahap = 'batal'
+           AND COALESCE(a.pa_by, '') <> COALESCE(h.\`${cfg.pengaju}\`, '')
+           AND a.pa_pada >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+           AND (h.\`${cfg.pengaju}\` = ?
+                OR EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
+                           WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\` AND d.\`${cfg.nik}\` = ?)
+                OR h.\`${cfg.approverNik}\` = ?
+                OR EXISTS (SELECT 1 FROM tpengajuan_approval ap
+                           WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\`
+                             AND ap.pa_by = ? AND ap.pa_tahap <> 'batal'))
+         ORDER BY a.pa_pada DESC
+         LIMIT 30`,
+        [nikStr, cfg.key, nikStr, nikStr, nikStr, cfg.key, nikStr]
+    )
+    if (rows.length === 0) return []
+
+    const nama = await petaNama(conn, rows.map((r) => r.oleh))
+
+    return rows.map((r) => {
+        const olehRaw = String(r.oleh || '').trim()
+        const oleh = nama.get(olehRaw) || olehRaw || 'HRD'
+        const alasan = String(r.alasan || '').trim()
+        const untuk = peranPenerimaRantai(r, nikStr, isMgrUser)
+        const tautan =
+            untuk === 'pengaju' || untuk === 'peserta'
+                ? `/riwayat/pengajuan/${cfg.key}/${r.tiket}`
+                : `/persetujuan/${cfg.key}/${r.tiket}`
+        return {
+            id: `batal-hrd:${cfg.key}:${r.tiket}:${r.pada}`,
+            kategori: 'batal_hrd',
+            peran: 'hrd',
+            jenis: cfg.key,
+            jenis_label: cfg.label,
+            tiket: r.tiket,
+            status: 'dibatalkan',
+            status_label: 'Dibatalkan oleh HRD',
+            judul: `Pengajuan ${cfg.label} dibatalkan oleh HRD`,
+            pesan: alasan
+                ? `Dibatalkan oleh ${oleh}. Alasan: ${alasan}`
+                : `Pengajuan ini dibatalkan oleh ${oleh}.`,
+            oleh,
+            alasan: alasan || null,
+            pengaju_nik: r.pengaju_nik,
+            pengaju_nama: r.pengaju_nama,
+            pada: r.pada,
+            untuk,
+            tautan,
+        }
+    })
+}
+
 /** Item notifikasi bagi peserta yang namanya diajukan oleh orang lain (non-auto-ACC agar tidak duplikat). */
 async function itemDiajukanOlehLain(conn, { nik, cfg }) {
     const nikStr = String(nik)
@@ -414,6 +481,7 @@ export async function daftarNotifikasi(conn, { nik }) {
         items.push(...(await itemDiajukanOlehLain(conn, { nik: nikLogin, cfg: JENIS[key] })))
         items.push(...(await itemKeputusan(conn, { nik: nikLogin, cfg: JENIS[key], bawahanList, isMgrUser })))
         items.push(...(await itemUbahHrd(conn, { nik: nikLogin, cfg: JENIS[key], isMgrUser })))
+        items.push(...(await itemDihapusHrd(conn, { nik: nikLogin, cfg: JENIS[key], isMgrUser })))
     }
 
     items.sort((a, b) => String(b.pada || '').localeCompare(String(a.pada || '')))

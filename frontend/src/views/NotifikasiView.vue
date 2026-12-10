@@ -177,6 +177,7 @@ function badgeKelas(n: any) {
   if (n.kategori === "pending") return "badge-menunggu";
   if (n.kategori === "diajukan" || adalahAutoAcc(n)) return "badge-info";
   if (n.kategori === "verifikasi_hrd" || n.status === "diubah_hrd") return "badge-info";
+  if (n.kategori === "batal_hrd" || n.status === "dibatalkan") return "badge-ditolak";
   if (n.status === "disetujui") return "badge-diterima";
   if (n.status === "ditolak") return "badge-ditolak";
   return "badge-menunggu";

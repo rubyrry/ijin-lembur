@@ -167,24 +167,34 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                     ${cfg.key === 'lembur'
                         ? `EXISTS(SELECT 1 FROM tpengajuan_lembur_dtl d
                             WHERE d.pl_tiket = h.pl_tiket AND COALESCE(d.pl_panggilan, 0) = 0)`
-                        : '0'} AS ada_biasa
+                        : '0'} AS ada_biasa,
+                    EXISTS(SELECT 1 FROM tpengajuan_approval pb
+                            WHERE pb.pa_jenis = ? AND pb.pa_tiket = h.\`${cfg.tiket}\`
+                              AND pb.pa_tahap = 'batal'
+                              AND COALESCE(pb.pa_by, '') <> COALESCE(h.\`${cfg.pengaju}\`, '')) AS dibatalkan_oleh_hrd
              FROM \`${cfg.header}\` h
              LEFT JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
              WHERE ${where.join(' AND ')}
              ORDER BY h.\`${cfg.tanggalBuat}\` DESC
              LIMIT ?`,
-            [cfg.key, `${AUTO_ACC_PREFIX}%`, ...params, batasAmbil]
+            [cfg.key, `${AUTO_ACC_PREFIX}%`, cfg.key, ...params, batasAmbil]
         )
 
         for (const r of rows) {
             const statusHeader = String(r[cfg.status])
+            const batalHrd = statusHeader === 'dibatalkan' && Boolean(r.dibatalkan_oleh_hrd)
+            const statusLabel =
+                statusHeader === 'dibatalkan'
+                    ? (batalHrd ? 'Dibatalkan oleh HRD' : 'Dibatalkan oleh Pengaju')
+                    : (STATUS_LABEL[statusHeader] || statusHeader)
             hasil.push({
                 jenis: cfg.key,
                 jenis_label: cfg.label,
                 tiket: r[cfg.tiket],
                 tipe: r[cfg.tipe],
                 status: statusHeader,
-                status_label: STATUS_LABEL[statusHeader] || statusHeader,
+                status_label: statusLabel,
+                dibatalkan_oleh_hrd: batalHrd,
                 tanggal_buat: r[cfg.tanggalBuat],
                 tanggal_mulai: teksTanggal(r.tanggal_mulai),
                 tanggal_akhir: teksTanggal(r.tanggal_akhir),
@@ -311,7 +321,7 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
         [cfg.key, nomorTiket]
     )
     const [batalRows] = await conn.query(
-        `SELECT pa_catatan AS alasan, DATE_FORMAT(pa_pada, '%Y-%m-%d %H:%i:%s') AS pada
+        `SELECT pa_catatan AS alasan, pa_by AS oleh, DATE_FORMAT(pa_pada, '%Y-%m-%d %H:%i:%s') AS pada
          FROM tpengajuan_approval
          WHERE pa_jenis = ? AND pa_tiket = ? AND pa_tahap = 'batal'
          ORDER BY pa_pada DESC LIMIT 1`,
@@ -432,8 +442,17 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
         tiket: nomorTiket,
         ...header,
         status: statusHeader,
-        status_label: STATUS_LABEL[statusHeader] || statusHeader,
+        status_label:
+            statusHeader === 'dibatalkan'
+                ? (batalRows[0]?.oleh && String(batalRows[0].oleh) !== String(header[cfg.pengaju] || '')
+                    ? 'Dibatalkan oleh HRD'
+                    : 'Dibatalkan oleh Pengaju')
+                : (STATUS_LABEL[statusHeader] || statusHeader),
         batal_alasan: batalRows[0]?.alasan || null,
+        batal_oleh: batalRows[0]?.oleh || null,
+        dibatalkan_oleh_hrd: Boolean(
+            batalRows[0]?.oleh && String(batalRows[0].oleh) !== String(header[cfg.pengaju] || '')
+        ),
         batal_pada: batalRows[0]?.pada || null,
         tanggal_mulai: tanggalMulai,
         tanggal_akhir: tanggalAkhir,
