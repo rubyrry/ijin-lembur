@@ -260,12 +260,9 @@ async function itemKeputusan(conn, { nik, cfg, bawahanList, isMgrUser }) {
     return items
 }
 
-/** Item perubahan/verifikasi data oleh HRD untuk pengaju, peserta, dan seluruh rantai atasan/manager. */
-async function itemUbahHrd(conn, { nik, cfg, bawahanList, isMgrUser }) {
+/** Item perubahan/verifikasi data oleh HRD untuk pengaju, peserta, approver aktif, dan yang sudah memproses. */
+async function itemUbahHrd(conn, { nik, cfg, isMgrUser }) {
     const nikStr = String(nik)
-    const bawahanCond = bawahanList.length
-        ? `h.\`${cfg.pengaju}\` IN (${inClause(bawahanList)})`
-        : '0 = 1'
     let rows
     try {
         ;[rows] = await conn.query(
@@ -285,12 +282,12 @@ async function itemUbahHrd(conn, { nik, cfg, bawahanList, isMgrUser }) {
                     OR EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
                                WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\` AND d.\`${cfg.nik}\` = ?)
                     OR h.\`${cfg.approverNik}\` = ?
-                    OR ${bawahanCond}
                     OR EXISTS (SELECT 1 FROM tpengajuan_approval ap
-                               WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\` AND ap.pa_by = ?))
+                               WHERE ap.pa_jenis = ? AND ap.pa_tiket = h.\`${cfg.tiket}\`
+                                 AND ap.pa_by = ? AND ap.pa_tahap <> 'batal'))
              ORDER BY h.\`${cfg.hrdUbahPada}\` DESC
              LIMIT 30`,
-            [nikStr, nikStr, nikStr, nikStr, ...bawahanList, cfg.key, nikStr]
+            [nikStr, nikStr, nikStr, nikStr, cfg.key, nikStr]
         )
     } catch (err) {
         if (err?.code === 'ER_BAD_FIELD_ERROR') return []
@@ -327,6 +324,49 @@ async function itemUbahHrd(conn, { nik, cfg, bawahanList, isMgrUser }) {
             tautan: `/riwayat/pengajuan/${cfg.key}/${r.tiket}`,
         }
     })
+}
+
+/** Item notifikasi bagi peserta yang namanya diajukan oleh orang lain (non-auto-ACC agar tidak duplikat). */
+async function itemDiajukanOlehLain(conn, { nik, cfg }) {
+    const nikStr = String(nik)
+    const [rows] = await conn.query(
+        `SELECT h.\`${cfg.tiket}\` AS tiket,
+                h.\`${cfg.pengaju}\` AS pengaju_nik,
+                k.kar_nama AS pengaju_nama,
+                DATE_FORMAT(h.\`${cfg.tanggalBuat}\`, '%Y-%m-%d %H:%i:%s') AS pada
+         FROM \`${cfg.header}\` h
+         LEFT JOIN tkaryawan k ON k.kar_Nik = h.\`${cfg.pengaju}\`
+         WHERE h.\`${cfg.pengaju}\` <> ?
+           AND h.\`${cfg.status}\` <> 'dibatalkan'
+           AND h.\`${cfg.tanggalBuat}\` >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+           AND EXISTS (SELECT 1 FROM \`${cfg.dtl}\` d
+                       WHERE d.\`${cfg.tiket}\` = h.\`${cfg.tiket}\` AND d.\`${cfg.nik}\` = ?)
+           AND NOT EXISTS (SELECT 1 FROM tpengajuan_approval a
+                           WHERE a.pa_jenis = ? AND a.pa_tiket = h.\`${cfg.tiket}\`
+                             AND a.pa_nik = ? AND a.pa_by = h.\`${cfg.pengaju}\`
+                             AND a.pa_status = 1 AND a.pa_catatan LIKE 'Disetujui otomatis (%')
+         ORDER BY h.\`${cfg.tanggalBuat}\` DESC
+         LIMIT 30`,
+        [nikStr, nikStr, cfg.key, nikStr]
+    )
+    return rows.map((r) => ({
+        id: `diajukan:${cfg.key}:${r.tiket}`,
+        kategori: 'diajukan',
+        peran: 'pengaju',
+        jenis: cfg.key,
+        jenis_label: cfg.label,
+        tiket: r.tiket,
+        status: 'diajukan',
+        status_label: 'Diajukan',
+        judul: `Pengajuan ${cfg.label} dibuatkan untuk Anda`,
+        pesan: `Diajukan oleh ${r.pengaju_nama || r.pengaju_nik}.`,
+        oleh: r.pengaju_nama || r.pengaju_nik,
+        pengaju_nik: r.pengaju_nik,
+        pengaju_nama: r.pengaju_nama,
+        pada: r.pada,
+        untuk: 'peserta',
+        tautan: `/riwayat/pengajuan/${cfg.key}/${r.tiket}`,
+    }))
 }
 
 export async function daftarNotifikasi(conn, { nik }) {
@@ -371,8 +411,9 @@ export async function daftarNotifikasi(conn, { nik }) {
     badge.total = badge.atasan + badge.manager
 
     for (const key of ['ijin', 'lembur']) {
+        items.push(...(await itemDiajukanOlehLain(conn, { nik: nikLogin, cfg: JENIS[key] })))
         items.push(...(await itemKeputusan(conn, { nik: nikLogin, cfg: JENIS[key], bawahanList, isMgrUser })))
-        items.push(...(await itemUbahHrd(conn, { nik: nikLogin, cfg: JENIS[key], bawahanList, isMgrUser })))
+        items.push(...(await itemUbahHrd(conn, { nik: nikLogin, cfg: JENIS[key], isMgrUser })))
     }
 
     items.sort((a, b) => String(b.pada || '').localeCompare(String(a.pada || '')))

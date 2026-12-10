@@ -66,14 +66,12 @@ r.get('/jenis-izin', async (_req, res, next) => {
     }
 })
 
-/** GET /master/pabrik — daftar unit + manager (acuan approval manager). */
+/** GET /master/pabrik — daftar unit/pabrik. */
 r.get('/pabrik', async (_req, res, next) => {
     try {
         const [rows] = await pool.query(
-            `SELECT p.pab_kode AS kode, p.pab_nama AS nama, p.manager AS manager_nik,
-                    m.kar_nama AS manager_nama
+            `SELECT p.pab_kode AS kode, p.pab_nama AS nama
              FROM tpabrik p
-             LEFT JOIN tkaryawan m ON m.kar_Nik = p.manager
              ORDER BY p.pab_nama`
         )
         success(res, rows)
@@ -149,12 +147,10 @@ r.get('/karyawan-info', async (req, res, next) => {
             `SELECT k.kar_Nik AS nik, k.kar_nama AS nama, k.kar_pab_kode AS pabrik,
                     p.pab_nama AS pabrik_nama, k.kar_dep_kode AS departemen,
                     k.kar_jab_kode AS jabatan, k.kar_bagian AS bagian,
-                    k.kar_nik_atasan AS atasan_nik, a.kar_nama AS atasan_nama,
-                    p.manager AS manager_nik, m.kar_nama AS manager_nama
+                    k.kar_nik_atasan AS atasan_nik, a.kar_nama AS atasan_nama
              FROM tkaryawan k
              LEFT JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode
              LEFT JOIN tkaryawan a ON a.kar_Nik = k.kar_nik_atasan
-             LEFT JOIN tkaryawan m ON m.kar_Nik = p.manager
              WHERE k.kar_Nik = ?`,
             [nik]
         )

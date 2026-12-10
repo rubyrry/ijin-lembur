@@ -11,12 +11,28 @@ import { success, error } from '../helpers/response.js'
  * sehingga mendukung multi-foto per tiket maupun berbagi antar tiket pecahan
  * tanpa duplikasi BLOB. Prasyarat: max_allowed_packet = 16M.
  */
+/** Verifikasi magic bytes gambar agar tidak hanya bergantung pada header MIME browser. */
+export function deteksiMimeBuffer(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 12) return null
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
+    if (
+        buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+        buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+    ) {
+        return 'image/webp'
+    }
+    return null
+}
+
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 5 * 1024 * 1024 },
     fileFilter: (_req, file, cb) => {
-        const ok = /^image\/(jpeg|jpg|pjpeg|png|webp)$/i.test(file.mimetype)
-        if (ok) return cb(null, true)
+        const mimeOk = /^image\/(jpeg|jpg|pjpeg|png|webp)$/i.test(file.mimetype || '')
+        const extOk = /\.(jpe?g|png|webp)$/i.test(file.originalname || '')
+        const generik = !file.mimetype || /^(application\/octet-stream|image\/\*)$/i.test(file.mimetype)
+        if (mimeOk || (generik && extOk)) return cb(null, true)
         const err = new Error('Lampiran harus berupa gambar (JPG/PNG/WEBP)')
         err.statusCode = 400
         cb(err, false)
@@ -44,10 +60,11 @@ const r = Router()
 r.post('/lampiran', upload.single('file'), async (req, res, next) => {
     try {
         if (!req.file) return error(res, 'File lampiran wajib diisi', 400)
+        if (!req.file.size) return error(res, 'File lampiran kosong, silakan pilih ulang foto', 400)
+        const mimeAsli = deteksiMimeBuffer(req.file.buffer)
+        if (!mimeAsli) return error(res, 'Lampiran harus berupa gambar asli (JPG/PNG/WEBP)', 400)
         const nama = String(req.file.originalname || 'lampiran').slice(0, 255)
-        const mime = /^image\/(jpg|pjpeg)$/i.test(req.file.mimetype)
-            ? 'image/jpeg'
-            : req.file.mimetype
+        const mime = mimeAsli
         const [ins] = await pool.query(
             `INSERT INTO tpengajuan_ijin_lampiran
                 (lamp_upload_nik, lamp_nama, lamp_mime, lamp_ukuran, lamp_data)

@@ -201,7 +201,8 @@ export async function daftarTracking(conn, { nik, jenis, status, dari, sampai, p
                 bisa_edit:
                     ['menunggu_atasan', 'menunggu_manager'].includes(statusHeader) &&
                     String(r[cfg.pengaju]) === String(nik) &&
-                    Number(r.jumlah_approval || 0) === 0,
+                    Number(r.jumlah_approval || 0) === 0 &&
+                    !r[cfg.hrdUbahPada],
             })
         }
     }
@@ -381,7 +382,8 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
     const bisaEdit =
         ['menunggu_atasan', 'menunggu_manager'].includes(statusHeader) &&
         String(header[cfg.pengaju]) === String(nik) &&
-        Number(jumlahApproval[0].c) === 0
+        Number(jumlahApproval[0].c) === 0 &&
+        !header[cfg.hrdUbahPada]
     const approverNik = header[cfg.approverNik] ? String(header[cfg.approverNik]) : null
     const approverNode = approverNik
         ? rantaiInfo.rantai.find((n) => String(n.nik) === approverNik) || null

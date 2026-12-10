@@ -107,8 +107,8 @@
         Pengajuan masih <strong>menunggu {{ statusTiket === "menunggu_manager" ? "Manager" : "Atasan" }}</strong> dan belum diproses. Anda dapat
         mengubah atau membatalkan pengajuan.
       </div>
-      <div v-else-if="statusTiket === 'menunggu_atasan'" class="notif notif-info">
-        Pengajuan sudah diproses Atasan (sebagian/seluruhnya), sehingga edit dikunci.
+      <div v-else-if="teksKunciEdit" class="notif notif-info">
+        {{ teksKunciEdit }}
       </div>
 
       <div v-if="data.bisa_edit || bisaBagikanWa" class="aksi-baris" style="margin-bottom: 12px">
@@ -147,11 +147,12 @@
             <label class="wajib" for="alasan-batal-input">Alasan Pembatalan</label>
             <textarea
               id="alasan-batal-input"
-              v-model="alasanBatal"
+              :value="alasanBatal"
               rows="2"
               maxlength="150"
               placeholder="Contoh: Salah tanggal / jadwal berubah"
               :disabled="membatalkan"
+              @input="alasanBatal = ($event.target as HTMLTextAreaElement).value"
             ></textarea>
             <div class="bantuan">{{ alasanBatal.trim().length }}/150 karakter</div>
           </div>
@@ -493,6 +494,24 @@ const keterangan = computed(() => {
   if (raw === null || raw === undefined || raw === "") return "";
   return KETERANGAN[Number(raw)] || "";
 });
+const teksKunciEdit = computed(() => {
+  if (!data.value || data.value.bisa_edit) return "";
+  if (!["menunggu_atasan", "menunggu_manager"].includes(statusTiket.value)) return "";
+  const adaAksiAtasan = (data.value.keputusan || []).some(
+    (k: any) => String(k.tahap) !== "hrd" && !String(k.catatan || "").startsWith("Disetujui otomatis (")
+  );
+  if (adaAksiAtasan && hrdUbahInfo.value) {
+    return "Pengajuan sudah diproses Atasan/HRD, sehingga edit dikunci.";
+  }
+  if (hrdUbahInfo.value) {
+    return "Pengajuan sudah diperbarui HRD, sehingga edit dikunci.";
+  }
+  if (statusTiket.value === "menunggu_atasan" || adaAksiAtasan) {
+    return "Pengajuan sudah diproses Atasan (sebagian/seluruhnya), sehingga edit dikunci.";
+  }
+  return "";
+});
+
 const hrdUbahInfo = computed(() => {
   const d = data.value;
   if (!d) return null;
@@ -716,6 +735,10 @@ const tahapanTampil = computed<TimelineItem[]>(() => {
         lineFill: "none",
       });
     } else if (t.status === "dilewati") {
+      const myNik = String(auth.profil?.nik || "").trim();
+      const base = formatNama(t.target_nama) || String(t.target_nik || "").trim();
+      const target = base && myNik && String(t.target_nik || "").trim() === myNik ? `${base} (Anda)` : base;
+      const ket = t.catatan || "Dilewati karena diajukan oleh atasan di atasnya.";
       items.push({
         kunci: t.tahap,
         label: t.label,
@@ -724,10 +747,14 @@ const tahapanTampil = computed<TimelineItem[]>(() => {
         badgeClass: "badge-netral",
         grid: null,
         subBlok: [],
-        keterangan: t.catatan || "Dilewati karena diajukan oleh atasan di atasnya.",
+        keterangan: target ? `${target} · ${ket}` : ket,
         lineFill: "none",
       });
     } else if (t.tahap !== "hrd" && hrdSudahProses) {
+      const myNik = String(auth.profil?.nik || "").trim();
+      const base = formatNama(t.target_nama) || String(t.target_nik || "").trim();
+      const target = base && myNik && String(t.target_nik || "").trim() === myNik ? `${base} (Anda)` : base;
+      const ket = "Diproses langsung oleh HRD tanpa melalui tahap ini.";
       items.push({
         kunci: t.tahap,
         label: t.label,
@@ -736,7 +763,7 @@ const tahapanTampil = computed<TimelineItem[]>(() => {
         badgeClass: "badge-netral",
         grid: null,
         subBlok: [],
-        keterangan: "Diproses langsung oleh HRD tanpa melalui tahap ini.",
+        keterangan: target ? `${target} · ${ket}` : ket,
         lineFill: "none",
       });
     } else if (t.status === "terputus") {
@@ -753,6 +780,10 @@ const tahapanTampil = computed<TimelineItem[]>(() => {
         lineFill: "none",
       });
     } else if (idxTolak >= 0 && i > idxTolak) {
+      const myNik = String(auth.profil?.nik || "").trim();
+      const base = formatNama(t.target_nama) || String(t.target_nik || "").trim();
+      const target = base && myNik && String(t.target_nik || "").trim() === myNik ? `${base} (Anda)` : base;
+      const ket = "Tidak diproses karena ditolak di tahap sebelumnya.";
       items.push({
         kunci: t.tahap,
         label: t.label,
@@ -761,10 +792,13 @@ const tahapanTampil = computed<TimelineItem[]>(() => {
         badgeClass: "badge-netral",
         grid: null,
         subBlok: [],
-        keterangan: "Tidak diproses karena ditolak di tahap sebelumnya.",
+        keterangan: target ? `${target} · ${ket}` : ket,
         lineFill: "none",
       });
     } else if (i === idxAktif) {
+      const myNik = String(auth.profil?.nik || "").trim();
+      const base = formatNama(t.target_nama) || "";
+      const target = base && myNik && String(t.target_nik || "").trim() === myNik ? `${base} (Anda)` : base;
       items.push({
         kunci: t.tahap,
         label: t.label,
@@ -773,12 +807,15 @@ const tahapanTampil = computed<TimelineItem[]>(() => {
         badgeClass: "badge-menunggu",
         grid: null,
         subBlok: [],
-        keterangan: t.target_nama
-          ? `Menunggu persetujuan ${formatNama(t.target_nama)}.`
+        keterangan: target
+          ? `Menunggu persetujuan ${target}.`
           : "Belum diproses.",
         lineFill: "none",
       });
     } else {
+      const myNik = String(auth.profil?.nik || "").trim();
+      const base = formatNama(t.target_nama) || "";
+      const target = base && myNik && String(t.target_nik || "").trim() === myNik ? `${base} (Anda)` : base;
       items.push({
         kunci: t.tahap,
         label: t.label,
@@ -787,8 +824,8 @@ const tahapanTampil = computed<TimelineItem[]>(() => {
         badgeClass: "badge-netral",
         grid: null,
         subBlok: [],
-        keterangan: t.target_nama
-          ? `Menunggu giliran ${formatNama(t.target_nama)}.`
+        keterangan: target
+          ? `Menunggu giliran ${target}.`
           : "Belum diproses.",
         lineFill: "none",
       });

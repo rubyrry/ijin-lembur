@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div :style="memuat && data ? { opacity: 0.65, transition: 'opacity 180ms ease', pointerEvents: 'none' } : { transition: 'opacity 180ms ease' }">
     <div v-if="galat && !data" class="notif notif-gagal">
       {{ galat }}
       <button class="tautan-kecil" @click="muat">Coba lagi</button>
@@ -77,6 +77,10 @@
         <strong>Diperbarui Pengaju:</strong> Data pengajuan ini sempat diedit oleh pengaju pada
         <strong>{{ formatWaktuPada(dieditPada) }}</strong>. Mohon periksa kembali detail di atas
         sebelum menyetujui (bisa berbeda dari pesan WhatsApp sebelumnya).
+      </div>
+      <div v-if="hrdUbah && statusValue !== 'dibatalkan'" class="notif notif-info" role="status">
+        <strong>Diperbarui {{ hrdUbah.oleh }}:</strong> Data pengajuan ini diperbarui pada
+        <strong>{{ hrdUbah.pada }}</strong>.<template v-if="hrdUbah.ringkasan"> {{ hrdUbah.ringkasan }}</template>
       </div>
 
       <template v-if="daftarLampiran.length > 0">
@@ -227,6 +231,18 @@
             ></textarea>
           </div>
 
+          <div
+            v-if="pesanDataBerubah"
+            ref="staleBannerEl"
+            class="notif notif-peringatan"
+            style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px"
+            role="alert"
+          >
+            <span style="flex: 1 1 200px">{{ pesanDataBerubah }}</span>
+            <button type="button" class="btn btn-arus btn-kecil" :disabled="memuat" @click="muatUlangStale">
+              {{ memuat ? "Memuat..." : "Muat Ulang" }}
+            </button>
+          </div>
           <template v-if="modeTolak">
             <div class="judul-bagian" style="margin-top: 0">Alasan Penolakan</div>
             <label class="pilih-item" :class="{ terpilih: alasan === '1' }">
@@ -264,8 +280,8 @@
               :disabled="proses || dipilih.length === 0"
               @click="kirim('setuju')"
             >
-              <Icon v-if="perluTeruskanBerikutnya && !proses" name="whatsapp" style="width: 18px; height: 18px" />
-              {{ labelTombolSetuju }}
+              <Icon v-if="perluTeruskanBerikutnya && !proses" name="whatsapp" style="width: 18px; height: 18px; flex-shrink: 0" />
+              <span>{{ labelTombolSetuju }}</span>
             </button>
             <button
               class="btn btn-arus"
@@ -286,14 +302,14 @@
             v-for="(t, idx) in riwayatKeputusan"
             :key="t.kunci"
             class="timeline-item"
-            :class="t.visual === 'done' ? 'is-done' : 'is-rejected'"
+            :class="t.visual === 'done' ? 'is-done' : t.visual === 'stopped' ? 'is-stopped' : 'is-rejected'"
           >
             <div class="timeline-rail">
               <span class="timeline-dot" aria-hidden="true">
                 <svg v-if="t.visual === 'done'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                <svg v-else width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-else-if="t.visual === 'rejected'" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
                   <line x1="18" y1="6" x2="6" y2="18" />
                   <line x1="6" y1="6" x2="18" y2="18" />
                 </svg>
@@ -365,6 +381,7 @@
                   </div>
                 </template>
               </div>
+              <div v-else-if="t.keterangan" class="meta">{{ t.keterangan }}</div>
             </div>
           </div>
         </div>
@@ -374,7 +391,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 import api, { pesanError } from "@/api/axios";
@@ -383,10 +400,8 @@ import Icon from "@/components/Icons.vue";
 import { useToast } from "@/composables/useToast";
 import { usePratinjauLampiran } from "@/composables/usePratinjauLampiran";
 import {
-  arahkanTabWhatsapp,
   buatUrlWhatsapp,
   labelTujuanWa,
-  siapkanTabWhatsapp,
 } from "@/composables/useWhatsapp";
 import {
   BULAN_PENUH,
@@ -425,6 +440,8 @@ const catatan = ref("");
 const alasan = ref("1");
 const modeTolak = ref(false);
 const proses = ref(false);
+const pesanDataBerubah = ref("");
+const staleBannerEl = ref<HTMLElement | null>(null);
 
 const statusKey = computed(() => (jenis.value === "ijin" ? "pj_status" : "pl_status"));
 const diajukanPada = computed(() =>
@@ -433,6 +450,21 @@ const diajukanPada = computed(() =>
 const dieditPada = computed(() =>
   data.value ? (jenis.value === "ijin" ? data.value.pj_diedit_pada : data.value.pl_diedit_pada) : null
 );
+const hrdUbah = computed(() => {
+  const d = data.value;
+  if (!d) return null;
+  const pada = jenis.value === "ijin" ? d.pj_hrd_ubah_pada : d.pl_hrd_ubah_pada;
+  if (!pada) return null;
+  const by = String((jenis.value === "ijin" ? d.pj_hrd_ubah_by : d.pl_hrd_ubah_by) || "").trim();
+  const ringkasan = String((jenis.value === "ijin" ? d.pj_hrd_ubah_ringkasan : d.pl_hrd_ubah_ringkasan) || "")
+    .trim()
+    .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3/$2/$1");
+  return {
+    oleh: by && !/^hrd$/i.test(by) ? formatNama(by) : "HRD",
+    pada: formatWaktuPada(pada),
+    ringkasan,
+  };
+});
 const statusValue = computed(() => String(data.value?.[statusKey.value] || ""));
 const statusLabel = computed(
   () => data.value?.status_label || data.value?.[`${statusKey.value}_label`] || statusValue.value
@@ -480,7 +512,7 @@ const labelTombolSetuju = computed(() => {
   if (perluTeruskanBerikutnya.value) {
     return daftar.value.length <= 1
       ? "Setujui & Bagikan ke WhatsApp"
-      : `Setujui ${dipilih.value.length} Karyawan & Bagikan ke WhatsApp`;
+      : `Setujui (${dipilih.value.length}) & Bagikan ke WhatsApp`;
   }
   return daftar.value.length <= 1 ? "Setujui" : `Setujui ${dipilih.value.length} Karyawan`;
 });
@@ -722,7 +754,7 @@ const riwayatKeputusan = computed(() => {
     sub.karyawan.push(labelKaryawanApproval(a));
   }
 
-  return [...perTahap.values()].map((t) => {
+  const hasil: any[] = [...perTahap.values()].map((t) => {
     const subBlok = [...t.subMap.values()].sort((a, b) => {
       if (a.status !== b.status) return a.status === "setuju" ? -1 : 1;
       return String(a.padaRaw || "").localeCompare(String(b.padaRaw || ""));
@@ -759,8 +791,53 @@ const riwayatKeputusan = computed(() => {
       badgeText,
       badgeClass,
       subBlok,
+      keterangan: "",
     };
   });
+
+  // Sertakan tahap yang dilewati (di bawah auto-ACC atau dilompati HRD langsung) agar konsisten dengan HRIS & Riwayat.
+  let maxAutoAccOrder = 0;
+  for (const a of sorted) {
+    if (Number(a.pa_status) === 1 && bersihAlasan(a.pa_catatan).trim().startsWith("Disetujui otomatis (")) {
+      maxAutoAccOrder = Math.max(maxAutoAccOrder, urutanTahap(normTahap(String(a.pa_tahap || ""))));
+    }
+  }
+  const hrdSudahProses = perTahap.has("hrd");
+  const myNik = String(auth.profil?.nik || "").trim();
+  if (maxAutoAccOrder > 0 || hrdSudahProses) {
+    const rantai: any[] = data.value?.rantai || [];
+    const nonMgrCount = rantai.filter((x) => !x.is_manager).length;
+    for (const n of rantai) {
+      const tahap = String(n.tahap || "");
+      if (!tahap || perTahap.has(tahap)) continue;
+      const isDilewatiAtasan = maxAutoAccOrder > 0 && urutanTahap(tahap) < maxAutoAccOrder;
+      if (!isDilewatiAtasan && !hrdSudahProses) continue;
+      const jab = formatNama(n.jab_nama) || "Atasan";
+      const tahapLabel = n.is_manager
+        ? "Manager"
+        : nonMgrCount <= 1
+          ? jab
+          : `Atasan ${n.level || 1} (${jab})`;
+      const base = formatNama(n.nama) || String(n.nik || "").trim();
+      const target = base && myNik && String(n.nik || "").trim() === myNik ? `${base} (Anda)` : base;
+      const ket = isDilewatiAtasan
+        ? "Diajukan oleh atasan lebih tinggi"
+        : "Diproses langsung oleh HRD tanpa melalui tahap ini";
+      hasil.push({
+        kunci: `${isDilewatiAtasan ? "dilewati" : "langsung_hrd"}:${tahap}`,
+        tahap,
+        tahapLabel,
+        visual: "stopped",
+        badgeText: isDilewatiAtasan ? "Dilewati" : "Langsung HRD",
+        badgeClass: "badge-netral",
+        subBlok: [],
+        keterangan: target ? `${target} · ${ket}` : ket,
+      });
+    }
+    hasil.sort((a, b) => urutanTahap(a.tahap) - urutanTahap(b.tahap));
+  }
+
+  return hasil;
 });
 function bersihAlasan(v: unknown) {
   return String(v || "").replace(/^[12]\.\s*/, "");
@@ -796,6 +873,7 @@ function pilihSemua() {
 async function muat() {
   memuat.value = true;
   galat.value = "";
+  pesanDataBerubah.value = "";
   try {
     const { data: res } = await api.get(
       `/approval/${peran.value}/${jenis.value}/${encodeURIComponent(tiket.value)}`
@@ -860,15 +938,18 @@ async function kirim(aksi: "setuju" | "tolak") {
   const akanBukaWa = aksi === "setuju" && perluTeruskanBerikutnya.value;
   const jumlahAksi = dipilih.value.length;
   const urlWaSiap = akanBukaWa ? buatTautanWaBerikutnya(jumlahAksi) : "";
-  const tabWa = urlWaSiap ? siapkanTabWhatsapp() : null;
 
   proses.value = true;
   galat.value = "";
+  pesanDataBerubah.value = "";
   try {
     const body: Record<string, unknown> = {
       aksi,
       catatan: catatan.value.trim(),
       niks: dipilih.value,
+      expected_diedit_pada: dieditPada.value || null,
+      expected_hrd_ubah_pada:
+        (jenis.value === "ijin" ? data.value?.pj_hrd_ubah_pada : data.value?.pl_hrd_ubah_pada) || null,
     };
     if (aksi === "tolak") body.alasan = alasan.value;
 
@@ -880,9 +961,7 @@ async function kirim(aksi: "setuju" | "tolak") {
     modeTolak.value = false;
     catatan.value = "";
     if (akanBukaWa && urlWaSiap) {
-      arahkanTabWhatsapp(tabWa, urlWaSiap);
-    } else if (tabWa && !tabWa.closed) {
-      tabWa.close();
+      window.open(urlWaSiap, "_blank", "noopener");
     }
     toast.success(
       teksSukses,
@@ -891,14 +970,46 @@ async function kirim(aksi: "setuju" | "tolak") {
     );
     await muat();
     await Promise.allSettled([auth.muatNotifikasi(), auth.muatDashboard()]);
-  } catch (err) {
-    if (tabWa && !tabWa.closed) tabWa.close();
-    toast.error(pesanError(err));
+  } catch (err: any) {
+    const teks = pesanError(err);
+    const adalahStale = err?.response?.status === 409 && /diperbarui/i.test(teks);
+    if (adalahStale) {
+      pesanDataBerubah.value = teks;
+      await nextTick();
+      staleBannerEl.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+      toast.error(teks);
+    }
   } finally {
     proses.value = false;
   }
 }
 
-onMounted(muat);
-onUnmounted(kosongkanLampiran);
+async function muatUlangStale() {
+  await muat();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function muatSaatKembaliAktif() {
+  if (
+    document.hidden ||
+    memuat.value ||
+    proses.value ||
+    modeTolak.value ||
+    catatan.value.trim() ||
+    pesanDataBerubah.value
+  ) {
+    return;
+  }
+  void muat();
+}
+
+onMounted(() => {
+  void muat();
+  document.addEventListener("visibilitychange", muatSaatKembaliAktif);
+});
+onUnmounted(() => {
+  document.removeEventListener("visibilitychange", muatSaatKembaliAktif);
+  kosongkanLampiran();
+});
 </script>

@@ -408,10 +408,19 @@ export async function ringkasanApproval(conn, { peran, nik }) {
     return hasil
 }
 
+function normCapWaktu(v) {
+    if (!v) return ''
+    if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 19)
+    return String(v).trim().replace(' ', 'T').slice(0, 19)
+}
+
 /**
  * Proses keputusan Atasan (tingkat 1..N) atau Manager. WAJIB dipanggil di dalam transaksi.
  */
-export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, alasan, catatan, niks }) {
+export async function prosesKeputusan(
+    conn,
+    { peran, jenis, tiket, nik, aksi, alasan, catatan, niks, expected_diedit_pada, expected_hrd_ubah_pada }
+) {
     const cfg = cfgJenis(jenis)
     if (!['atasan', 'manager'].includes(peran)) throw gagal('Peran approval tidak valid', 400)
 
@@ -439,6 +448,19 @@ export async function prosesKeputusan(conn, { peran, jenis, tiket, nik, aksi, al
     const nikStr = String(nik || '').trim()
     if (String(header[cfg.approverNik] || '') !== nikStr) {
         throw gagal('Pengajuan ini bukan giliran Anda untuk memproses', 403)
+    }
+
+    const dieditCol = cfg.key === 'ijin' ? 'pj_diedit_pada' : 'pl_diedit_pada'
+    if (
+        (expected_diedit_pada !== undefined &&
+            normCapWaktu(expected_diedit_pada) !== normCapWaktu(header[dieditCol])) ||
+        (expected_hrd_ubah_pada !== undefined &&
+            normCapWaktu(expected_hrd_ubah_pada) !== normCapWaktu(header[cfg.hrdUbahPada]))
+    ) {
+        throw gagal(
+            'Data pengajuan baru saja diperbarui. Salin catatan Anda bila perlu, lalu muat ulang data sebelum memproses.',
+            409
+        )
     }
 
     const dtl = await ambilDtl(conn, cfg, tiket, true)

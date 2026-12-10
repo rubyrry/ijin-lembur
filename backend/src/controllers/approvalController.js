@@ -97,6 +97,8 @@ export const keputusan = async (req, res, next) => {
             alasan: b.alasan,
             catatan: b.catatan,
             niks: b.niks,
+            expected_diedit_pada: b.expected_diedit_pada,
+            expected_hrd_ubah_pada: b.expected_hrd_ubah_pada,
         })
         await conn.commit()
         const pesan =

@@ -1115,6 +1115,10 @@ export const editPengajuanIjin = async (req, res, next) => {
             await conn.rollback()
             return error(res, 'Pengajuan sudah diproses Atasan; edit tidak diizinkan', 409)
         }
+        if (h.pj_hrd_ubah_pada) {
+            await conn.rollback()
+            return error(res, 'Pengajuan sudah diperbarui HRD; edit tidak diizinkan', 409)
+        }
 
         const tipe = h.pj_tipe === 'kolektif' ? 'kolektif' : 'mandiri'
         const jenisId = b.jenis_id !== undefined ? parseInt(b.jenis_id, 10) : Number(h.pj_ji_id)
@@ -1351,6 +1355,10 @@ export const editPengajuanLembur = async (req, res, next) => {
             await conn.rollback()
             return error(res, 'Pengajuan sudah diproses Atasan; edit tidak diizinkan', 409)
         }
+        if (h.pl_hrd_ubah_pada) {
+            await conn.rollback()
+            return error(res, 'Pengajuan sudah diperbarui HRD; edit tidak diizinkan', 409)
+        }
 
         const tipe = h.pl_tipe === 'kolektif' ? 'kolektif' : 'mandiri'
         const rawDetail = Array.isArray(b.detail) ? b.detail : []
@@ -1553,7 +1561,8 @@ function buatHandlerBatalkan(jenis) {
         try {
             await conn.beginTransaction()
             const [rows] = await conn.query(
-                `SELECT ${cfg.tiket} AS tiket, ${cfg.pengaju} AS pengaju, ${cfg.status} AS status
+                `SELECT ${cfg.tiket} AS tiket, ${cfg.pengaju} AS pengaju, ${cfg.status} AS status,
+                        ${cfg.hrdUbahPada} AS hrd_ubah_pada
                  FROM ${cfg.header} WHERE ${cfg.tiket} = ? FOR UPDATE`,
                 [tiket]
             )
@@ -1580,6 +1589,10 @@ function buatHandlerBatalkan(jenis) {
             if (sudah.length > 0) {
                 await conn.rollback()
                 return error(res, 'Pengajuan sudah diproses atasan sehingga tidak dapat dibatalkan', 409)
+            }
+            if (row.hrd_ubah_pada) {
+                await conn.rollback()
+                return error(res, 'Pengajuan sudah diperbarui HRD sehingga tidak dapat dibatalkan', 409)
             }
 
             await conn.query(

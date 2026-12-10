@@ -27,7 +27,7 @@
             {{ n.jenis_label }} · {{ n.tiket }}
           </span>
           <span class="badge" :class="badgeKelas(n)">
-            {{ n.kategori === "pending" ? "Menunggu" : n.status_label }}
+            {{ n.kategori === "pending" ? "Menunggu" : adalahAutoAcc(n) ? "Diajukan" : n.status_label }}
           </span>
         </div>
         <div class="notif-judul">
@@ -35,7 +35,7 @@
           <span v-if="n.baru" class="tag-baru">BARU</span>
         </div>
         <div class="meta">{{ formatPesan(n) }}</div>
-        <div class="meta" v-if="n.untuk === 'peserta'">
+        <div class="meta" v-if="n.untuk === 'peserta' && !adalahAutoAcc(n) && n.kategori !== 'diajukan'">
           Anda terdaftar pada pengajuan ini (bukan pengaju).
         </div>
         <div class="meta" v-else-if="n.untuk === 'atasan'">
@@ -79,12 +79,31 @@ const daftar = computed(() =>
   items.value.map((n) => ({ ...n, baru: !auth.notifDibaca.includes(String(n.id)) }))
 );
 
+function adalahAutoAcc(n: any) {
+  return (
+    n?.kategori === "keputusan" &&
+    n?.status === "disetujui" &&
+    bersihAlasan(n?.catatan).startsWith("Disetujui otomatis (")
+  );
+}
+
 function formatJudul(n: any) {
   if (n.kategori === "pending") {
     const peranLabel =
       n.peran_label ||
       (n.atasan_sekaligus_manager ? "Atasan / Manager" : n.peran === "manager" ? "Manager" : "Atasan");
     return `Pengajuan ${n.jenis_label || ""} menunggu persetujuan Anda sebagai ${peranLabel}`.replace(/\s+/g, " ");
+  }
+  if (n.kategori === "diajukan") {
+    const nama = formatNama(n.pengaju_nama) || n.pengaju_nik || "Rekan kerja";
+    return `${nama} mengajukan ${n.jenis_label || "pengajuan"} untuk Anda`;
+  }
+  if (adalahAutoAcc(n)) {
+    const tahap = String(n.judul || "").replace(/\s+menyetujui.*$/i, "").trim() || "Atasan";
+    const jenis = n.jenis_label || "pengajuan";
+    return n.untuk === "peserta"
+      ? `${tahap} mengajukan ${jenis} untuk Anda`
+      : `${tahap} mengajukan ${jenis}`;
   }
   return n.judul;
 }
@@ -111,8 +130,19 @@ function formatPesan(n: any) {
     const nama = formatNama(n.pengaju_nama) || n.pengaju_nik || "-";
     return `${nama} · ${Number(n.jumlah_karyawan || 0)} karyawan`;
   }
+  if (n.kategori === "diajukan") {
+    const nama = formatNama(n.pengaju_nama) || n.pengaju_nik || "-";
+    return `Diajukan oleh ${nama}.`;
+  }
   if (n.kategori === "keputusan") {
     const oleh = formatDaftarOleh(n.oleh) || "HRD";
+    if (n.kategori === "diajukan") {
+    const nama = formatNama(n.pengaju_nama) || n.pengaju_nik || "Rekan kerja";
+    return `${nama} mengajukan ${n.jenis_label || "pengajuan"} untuk Anda`;
+  }
+  if (adalahAutoAcc(n)) {
+      return `Diajukan oleh ${oleh} (disetujui otomatis pada tahap ini).`;
+    }
     const setuju = n.status === "disetujui";
     let teks = n.langsung_hrd
       ? `${setuju ? "Disetujui" : "Ditolak"} langsung oleh ${oleh}${n.tanpa_tahap ? ` (tanpa melalui ${n.tanpa_tahap})` : ""}.`
@@ -145,6 +175,7 @@ function formatPesan(n: any) {
 
 function badgeKelas(n: any) {
   if (n.kategori === "pending") return "badge-menunggu";
+  if (n.kategori === "diajukan" || adalahAutoAcc(n)) return "badge-info";
   if (n.kategori === "verifikasi_hrd" || n.status === "diubah_hrd") return "badge-info";
   if (n.status === "disetujui") return "badge-diterima";
   if (n.status === "ditolak") return "badge-ditolak";

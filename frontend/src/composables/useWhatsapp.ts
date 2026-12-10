@@ -121,11 +121,11 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
           : `izin ${ji}`;
       const bagianKet = ket ? ` dengan jenis izin ${ket}` : "";
       const bagianAlasan = input.alasan ? ` dengan alasan "${input.alasan}"` : "";
-      kalimatAtasan = `Sebagai atasan langsung, saya, ${penerus}, telah meninjau dan menyetujui pengajuan izin${bagianTipe} atas nama ${pengaju}, berupa ${bagianJenis}${bagianKet}, untuk tanggal ${tanggalFormatted}${bagianAlasan}.`;
+      kalimatAtasan = `Sebagai atasan langsung, saya, ${penerus}, telah meninjau dan menyetujui pengajuan izin${bagianTipe} atas nama ${pengaju}, berupa ${bagianJenis}${bagianKet}, pada tanggal ${tanggalFormatted}${bagianAlasan}.`;
     } else {
       const uraian = String(input.rincian || input.alasan || "").trim();
       const bagianUraian = uraian ? ` dengan uraian pekerjaan "${uraian}"` : "";
-      kalimatAtasan = `Sebagai atasan langsung, saya, ${penerus}, telah meninjau dan menyetujui pengajuan lembur${bagianTipe} atas nama ${pengaju}, untuk tanggal ${tanggalFormatted}${bagianUraian}.`;
+      kalimatAtasan = `Sebagai atasan langsung, saya, ${penerus}, telah meninjau dan menyetujui pengajuan lembur${bagianTipe} atas nama ${pengaju}, pada tanggal ${tanggalFormatted}${bagianUraian}.`;
     }
 
     return [
@@ -149,11 +149,11 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
         : `izin ${ji}`;
     const bagianKet = ket ? ` dengan jenis izin ${ket}` : "";
     const bagianAlasan = input.alasan ? `, dengan alasan "${input.alasan}"` : "";
-    kalimatPengajuan = `Dengan ini, saya, ${pengaju}, mengajukan ${bagianJenis}${bagianKet}${bagianTipe} untuk tanggal ${tanggalFormatted}${bagianAlasan}.`;
+    kalimatPengajuan = `Dengan ini, saya, ${pengaju}, mengajukan ${bagianJenis}${bagianKet}${bagianTipe} pada tanggal ${tanggalFormatted}${bagianAlasan}.`;
   } else {
     const uraian = String(input.rincian || input.alasan || "").trim();
     const bagianUraian = uraian ? `, dengan uraian pekerjaan "${uraian}"` : "";
-    kalimatPengajuan = `Dengan ini, saya, ${pengaju}, mengajukan lembur${bagianTipe} untuk tanggal ${tanggalFormatted}${bagianUraian}.`;
+    kalimatPengajuan = `Dengan ini, saya, ${pengaju}, mengajukan lembur${bagianTipe} pada tanggal ${tanggalFormatted}${bagianUraian}.`;
   }
 
   return [

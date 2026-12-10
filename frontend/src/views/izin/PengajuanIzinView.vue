@@ -263,7 +263,7 @@
           ref="fileInput"
           type="file"
           multiple
-          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+          accept="image/jpeg,image/png,image/webp"
           @change="handleFile"
           style="display:none"
         />
@@ -730,28 +730,142 @@ async function pilihLampiran() {
   fileInput.value.click();
 }
 
+function deteksiMagicGambar(bytes: Uint8Array): { mime: string; validMagic: boolean; isHeic: boolean } {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mime: "image/jpeg", validMagic: true, isHeic: false };
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return { mime: "image/png", validMagic: true, isHeic: false };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return { mime: "image/webp", validMagic: true, isHeic: false };
+  }
+  if (bytes.length >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
+    if (/^(heic|heix|hevc|hevx|mif1|msf1)$/.test(brand)) {
+      return { mime: "image/heic", validMagic: false, isHeic: true };
+    }
+  }
+  return { mime: "", validMagic: false, isHeic: false };
+}
+
+function tebakMimeDariMeta(file: File): string {
+  if (/^image\/(jpeg|jpg|pjpeg)$/i.test(file.type)) return "image/jpeg";
+  if (/^image\/(png|webp)$/i.test(file.type)) return file.type.toLowerCase();
+  if (/\.jpe?g$/i.test(file.name)) return "image/jpeg";
+  if (/\.png$/i.test(file.name)) return "image/png";
+  if (/\.webp$/i.test(file.name)) return "image/webp";
+  return "";
+}
+
+function bacaViaFileReader(file: File): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+      else reject(new Error("Hasil FileReader kosong"));
+    };
+    reader.onerror = () => reject(reader.error || new Error("FileReader gagal membaca file"));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+interface HasilBacaFile {
+  blob: Blob;
+  mime: string;
+  validMagic: boolean;
+  isHeic: boolean;
+}
+
+/** Salin File ke Blob memori (retry 4x + fallback FileReader) agar URI content:// Android Chrome tidak gagal baca. */
+async function bacaFileKeBlob(file: File): Promise<HasilBacaFile> {
+  let terakhirErr: unknown = null;
+  const jedaMs = [200, 400, 800];
+  for (let i = 0; i < 4; i++) {
+    let buf: ArrayBuffer | null = null;
+    try {
+      const ab = await file.arrayBuffer();
+      if (ab.byteLength > 0) buf = ab;
+    } catch (err) {
+      terakhirErr = err;
+    }
+    if (!buf) {
+      try {
+        const ab = await bacaViaFileReader(file);
+        if (ab.byteLength > 0) buf = ab;
+      } catch (err) {
+        terakhirErr = err;
+      }
+    }
+    if (buf && buf.byteLength > 0) {
+      const bytes = new Uint8Array(buf, 0, Math.min(12, buf.byteLength));
+      const deteksi = deteksiMagicGambar(bytes);
+      const mime = deteksi.mime || tebakMimeDariMeta(file) || file.type || "";
+      return {
+        blob: new Blob([buf], { type: mime || "application/octet-stream" }),
+        mime,
+        validMagic: deteksi.validMagic,
+        isHeic: deteksi.isHeic,
+      };
+    }
+    if (i < jedaMs.length) await new Promise((r) => setTimeout(r, jedaMs[i]));
+  }
+  throw terakhirErr || new Error("Gagal membaca file dari perangkat.");
+}
+
 /** Normalisasi & kompres foto kamera HP ke JPEG maks 1280px (kualitas 0.78) agar hemat ruang DB namun tetap tajam dibaca. */
-async function siapkanGambarLampiran(file: File): Promise<File> {
-  const standar = /^image\/(jpeg|png|webp)$/i.test(file.type);
+async function siapkanGambarLampiran(file: File, hasilBacaAwal?: HasilBacaFile | null): Promise<File> {
   let sumber: CanvasImageSource | null = null;
   let lebar = 0;
   let tinggi = 0;
   let bitmap: ImageBitmap | null = null;
+  let canvas: HTMLCanvasElement | null = null;
   let url = "";
+  let hasilBaca: HasilBacaFile | null = hasilBacaAwal ?? null;
 
   try {
+    if (hasilBacaAwal === undefined) {
+      hasilBaca = await bacaFileKeBlob(file);
+    } else if (!hasilBaca) {
+      throw new Error("Gagal membaca file dari perangkat.");
+    }
+    const { blob: blobSumber, mime, validMagic } = hasilBaca;
+    const standar = /^image\/(jpeg|png|webp)$/i.test(mime);
+
+    // Foto JPG/PNG/WEBP valid yang sudah kecil (<= 350 KB) langsung lolos tanpa decode/canvas agar bebas glitch memori HP.
+    if (validMagic && blobSumber.size <= 350 * 1024) {
+      return new File([blobSumber], file.name || "lampiran.jpg", { type: mime });
+    }
+
     if (typeof createImageBitmap === "function") {
-      try {
-        bitmap = await createImageBitmap(file);
-        sumber = bitmap;
-        lebar = bitmap.width;
-        tinggi = bitmap.height;
-      } catch {
-        bitmap = null;
+      // Foto > 1 MB (kamera 12MP–50MP HP) di-decode langsung dengan resizeWidth agar tidak OOM di browser mobile.
+      if (blobSumber.size > 1024 * 1024) {
+        try {
+          bitmap = await createImageBitmap(blobSumber, { resizeWidth: 1280, resizeQuality: "medium" });
+          sumber = bitmap;
+          lebar = bitmap.width;
+          tinggi = bitmap.height;
+        } catch {
+          bitmap = null;
+        }
+      }
+      if (!sumber) {
+        try {
+          bitmap = await createImageBitmap(blobSumber);
+          sumber = bitmap;
+          lebar = bitmap.width;
+          tinggi = bitmap.height;
+        } catch {
+          bitmap = null;
+        }
       }
     }
     if (!sumber) {
-      url = URL.createObjectURL(file);
+      url = URL.createObjectURL(blobSumber);
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
@@ -766,12 +880,10 @@ async function siapkanGambarLampiran(file: File): Promise<File> {
     if (!lebar || !tinggi) {
       throw new Error("Gambar tidak valid atau rusak.");
     }
-    // Foto standar yang sudah kecil (<= 200 KB) & terbukti bisa didecode tidak perlu dikompres ulang.
-    if (standar && file.size <= 200 * 1024) return file;
 
     const maxSisi = 1280;
     const skala = Math.min(1, maxSisi / Math.max(lebar, tinggi));
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(lebar * skala));
     canvas.height = Math.max(1, Math.round(tinggi * skala));
     const ctx = canvas.getContext("2d");
@@ -780,18 +892,49 @@ async function siapkanGambarLampiran(file: File): Promise<File> {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(sumber, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.78)
+      canvas!.toBlob(resolve, "image/jpeg", 0.78)
     );
     if (!blob) throw new Error("Gagal mengompres gambar.");
-    if (standar && blob.size >= file.size) return file;
+    if (standar && blob.size >= blobSumber.size) {
+      return new File([blobSumber], file.name || "lampiran.jpg", { type: mime });
+    }
     const namaDasar = file.name.replace(/\.[^.]+$/, "") || "lampiran";
     return new File([blob], `${namaDasar}.jpg`, { type: "image/jpeg" });
-  } catch {
+  } catch (err: any) {
+    console.warn("[lampiran] gagal proses lokal:", file.name, file.type, file.size, err?.name, err?.message);
+    // Fallback 1: bytes terbaca & terbukti JPG/PNG/WEBP asli (<= 5 MB) -> unggah langsung tanpa kompres.
+    if (hasilBaca?.validMagic && hasilBaca.blob.size <= MAKS_LAMPIRAN_BYTE) {
+      return new File([hasilBaca.blob], file.name || "lampiran.jpg", { type: hasilBaca.mime || "image/jpeg" });
+    }
+    // Fallback 2: pembacaan JS (arrayBuffer/FileReader) terblokir content:// Android, tapi meta valid & <= 5 MB -> coba unggah langsung (server tetap verifikasi magic bytes).
+    if (!hasilBaca && file.size > 0 && file.size <= MAKS_LAMPIRAN_BYTE && tebakMimeDariMeta(file)) {
+      return file;
+    }
+    if (hasilBaca?.isHeic) {
+      throw new Error(
+        `${file.name}: format foto HEIC/HEIF belum didukung browser. Silakan ubah ke JPG/PNG atau matikan opsi HEIF di pengaturan kamera.`
+      );
+    }
+    if (hasilBaca?.validMagic && hasilBaca.blob.size > MAKS_LAMPIRAN_BYTE) {
+      const mb = (hasilBaca.blob.size / (1024 * 1024)).toFixed(1).replace(".", ",");
+      throw new Error(
+        `${file.name} (${mb} MB): gagal mengompres karena memori browser penuh. Tutup tab lain atau gunakan foto di bawah 5 MB.`
+      );
+    }
+    if (!hasilBaca) {
+      throw new Error(
+        `${file.name}: gagal membaca file dari perangkat (akses galeri belum siap/terputus). Silakan pilih ulang foto.`
+      );
+    }
     throw new Error(
-      `${file.name}: gambar tidak dapat dibaca/dikompres (kemungkinan format HEIC/tidak didukung atau rusak). Silakan gunakan foto JPG/PNG/WEBP.`
+      `${file.name}: format file tidak didukung atau rusak. Silakan gunakan foto JPG/PNG/WEBP.`
     );
   } finally {
     bitmap?.close();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     if (url) URL.revokeObjectURL(url);
   }
 }
@@ -803,11 +946,14 @@ const MAKS_MENTAH_BYTE = 15 * 1024 * 1024;
 async function handleFile(e: Event) {
   const input = e.target as HTMLInputElement;
   const files = Array.from(input.files || []);
-  input.value = "";
-  if (files.length === 0) return;
+  if (files.length === 0) {
+    input.value = "";
+    return;
+  }
 
   const sisaSlot = MAKS_LAMPIRAN - lampiranList.value.length;
   if (sisaSlot <= 0) {
+    input.value = "";
     toast.warning(`Maksimal ${MAKS_LAMPIRAN} foto lampiran per pengajuan.`);
     return;
   }
@@ -818,6 +964,8 @@ async function handleFile(e: Event) {
 
   mengunggahLampiran.value = true;
   try {
+    // Salin seluruh file terpilih ke memori sebelum mulai unggah jaringan agar URI content:// Android tidak kedaluwarsa di tengah antrean multi-foto.
+    const antrean: Array<{ fileAsli: File; hasilBaca: HasilBacaFile | null }> = [];
     for (const fileAsli of daftarUpload) {
       if (/^image\/gif$/i.test(fileAsli.type) || /\.gif$/i.test(fileAsli.name)) {
         toast.error(`${fileAsli.name}: lampiran harus berupa gambar (JPG/PNG/WEBP).`);
@@ -828,15 +976,35 @@ async function handleFile(e: Event) {
         toast.error(`${fileAsli.name} (${ukuranMb} MB) terlalu besar untuk diproses (maks 15 MB sebelum kompresi).`);
         continue;
       }
+      let hasilBaca: HasilBacaFile | null = null;
+      try {
+        hasilBaca = await bacaFileKeBlob(fileAsli);
+      } catch {
+        hasilBaca = null;
+      }
+      antrean.push({ fileAsli, hasilBaca });
+    }
+
+    for (const { fileAsli, hasilBaca } of antrean) {
       let file: File;
       try {
-        file = await siapkanGambarLampiran(fileAsli);
+        file = await siapkanGambarLampiran(fileAsli, hasilBaca);
       } catch (err: any) {
         toast.error(err?.message || `${fileAsli.name}: gagal memproses gambar.`);
         continue;
       }
       if (file.size > MAKS_LAMPIRAN_BYTE) {
         toast.error(`${fileAsli.name} tetap melebihi batas ${MAKS_LAMPIRAN_MB} MB setelah kompresi.`);
+        continue;
+      }
+      const namaNorm = file.name.trim().toLowerCase();
+      const namaGenerik = /^(image|photo|img|lampiran|capture)\.(jpe?g|png|webp)$/i.test(namaNorm);
+      const duplikat = lampiranList.value.some((l) => {
+        if (l.nama.trim().toLowerCase() !== namaNorm) return false;
+        return namaGenerik ? l.ukuran === file.size : true;
+      });
+      if (duplikat) {
+        toast.warning(`${file.name}: foto yang sama sudah dilampirkan.`);
         continue;
       }
       const fd = new FormData();
@@ -855,6 +1023,7 @@ async function handleFile(e: Event) {
       }
     }
   } finally {
+    input.value = "";
     mengunggahLampiran.value = false;
   }
 }
@@ -1123,7 +1292,11 @@ async function kirim() {
     dipilih.value = [];
     jalurKolektif.value = [];
     terapkanFilterKunci();
-    if (tipe.value === "kolektif") void muatBertingkat();
+    if (tiketList.length <= 1 && tiket) {
+      void router.push({ name: "tracking-detail", params: { jenis: "ijin", tiket } });
+    } else if (tipe.value === "kolektif") {
+      void muatBertingkat();
+    }
   } catch (err: any) {
     if (tabWa && !tabWa.closed) tabWa.close();
     waUrl.value = "";

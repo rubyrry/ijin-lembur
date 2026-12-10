@@ -101,10 +101,11 @@
         <div class="field">
           <label>Jenis Kerja</label>
           <input
-            v-model="jenisKerja"
+            :value="jenisKerja"
             type="text"
             maxlength="100"
             placeholder="Uraian pekerjaan lembur"
+            @input="jenisKerja = ($event.target as HTMLInputElement).value"
           />
         </div>
       </template>
@@ -255,7 +256,13 @@
 
               <div class="field" style="margin-bottom:8px">
                 <label>Keterangan</label>
-                <input v-model="b.keterangan" type="text" maxlength="200" placeholder="Keterangan lembur (opsional)" />
+                <input
+                  :value="b.keterangan"
+                  type="text"
+                  maxlength="200"
+                  placeholder="Keterangan lembur (opsional)"
+                  @input="b.keterangan = ($event.target as HTMLInputElement).value"
+                />
               </div>
 
               <label class="lembur-check">
@@ -354,7 +361,13 @@
 
             <div class="field" style="margin-bottom:8px">
               <label>Jenis Kerja/Keterangan</label>
-              <input v-model="b.keterangan" type="text" maxlength="200" placeholder="Uraian pekerjaan lembur" />
+              <input
+                :value="b.keterangan"
+                type="text"
+                maxlength="200"
+                placeholder="Uraian pekerjaan lembur"
+                @input="b.keterangan = ($event.target as HTMLInputElement).value"
+              />
             </div>
 
             <label class="lembur-check">
@@ -1205,7 +1218,11 @@ async function kirim() {
     terapkanFilterKunci();
     daftarDepartemen.value = [];
     daftarBagian.value = [];
-    if (tipe.value === "kolektif") void muatBertingkat();
+    if (tiketList.length <= 1 && tiket) {
+      void router.push({ name: "tracking-detail", params: { jenis: "lembur", tiket } });
+    } else if (tipe.value === "kolektif") {
+      void muatBertingkat();
+    }
   } catch (err) {
     if (tabWa && !tabWa.closed) tabWa.close();
     waUrl.value = "";
