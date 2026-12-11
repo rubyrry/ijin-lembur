@@ -293,16 +293,6 @@
         </div>
       </div>
 
-      <label
-        v-if="perluKonfirmasi"
-        style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:12px"
-      >
-        <input v-model="konfirmasiDuplikat" type="checkbox" />
-        Saya sudah mengecek tanggal ini dan tetap ingin mengirim pengajuan duplikat.
-      </label>
-
-      <div v-if="perluKonfirmasi && gagal" class="notif notif-gagal" role="alert">{{ galat }}</div>
-
       <div v-if="terpecahKolektif && !modeEdit" class="notif notif-info" style="margin-bottom: 10px">
         Peserta memiliki <strong>{{ jalurKolektif.length }} jalur atasan berbeda</strong> dan akan
         otomatis dibuat menjadi <strong>{{ jalurKolektif.length }} tiket terpisah</strong>
@@ -346,6 +336,17 @@
       HRD; karyawan tanpa atasan aktif tetap tersimpan dan menunggu pengaturan/proses HRD). Nomor
       izin (IJN.xxx) terbit setelah HRD menyetujui.
     </div>
+
+    <ConfirmDialog
+      :open="dialogDuplikat"
+      title="Konfirmasi Izin Ganda"
+      :message="pesanDuplikat"
+      confirm-text="Lanjut"
+      cancel-text="Batal"
+      :loading="memuat"
+      @confirm="lanjutDuplikat"
+      @cancel="batalDuplikat"
+    />
   </div>
 </template>
 
@@ -359,7 +360,6 @@ import {
   arahkanTabWhatsapp,
   buatUrlWhatsapp,
   labelTujuanWa,
-  siapkanTabWhatsapp,
 } from "@/composables/useWhatsapp";
 import { formatNama, tanggalHariIni } from "@/utils/periode";
 import { serpihanHapus } from "@/utils/serpihan";
@@ -367,6 +367,7 @@ import AppSelect from "@/components/AppSelect.vue";
 import AppDateTimeInput from "@/components/AppDateTimeInput.vue";
 import KaryawanPickerModal, { type KaryawanPickerItem } from "@/components/KaryawanPickerModal.vue";
 import HasilPecahTiketCard, { type ItemHasilPecah } from "@/components/HasilPecahTiketCard.vue";
+import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import Icon from "@/components/Icons.vue";
 
 const route = useRoute();
@@ -459,8 +460,8 @@ const tiketTerakhir = ref("");
 const waUrl = ref("");
 const gagal = ref(false);
 const galat = ref("");
-const perluKonfirmasi = ref(false);
-const konfirmasiDuplikat = ref(false);
+const dialogDuplikat = ref(false);
+const pesanDuplikat = ref("");
 
 const modeEdit = computed(() => !!route.query.edit);
 const tiketEdit = computed(() => String(route.query.edit || ""));
@@ -639,8 +640,6 @@ function gantiTipe(t: "mandiri" | "kolektif") {
   sukses.value = "";
   gagal.value = false;
   galat.value = "";
-  perluKonfirmasi.value = false;
-  konfirmasiDuplikat.value = false;
   form.jenis_id = 0;
   form.tanggal = tanggalHariIni();
   form.tanggal2 = "";
@@ -1128,7 +1127,8 @@ const pakaiWaSubmit = computed(() => {
   return !auth.profil?.atasan_bermasalah && !auth.profil?.langsung_hrd;
 });
 
-async function kirim() {
+async function kirim(konfirmasiDuplikat: unknown = false) {
+  const pakaiKonfirmasi = konfirmasiDuplikat === true;
   if (!formLengkap.value) {
     cobaKirim.value = true;
     const pesanJamTgl = galatField.value.jam2 || galatField.value.tanggal2;
@@ -1137,7 +1137,6 @@ async function kirim() {
     return;
   }
 
-  const tabWa = pakaiWaSubmit.value ? siapkanTabWhatsapp() : null;
   memuat.value = true;
   gagal.value = false;
   sukses.value = "";
@@ -1163,7 +1162,7 @@ async function kirim() {
       lampiran_ids: lampiranList.value.map((x) => x.id),
     };
     if (tipe.value === "kolektif") body.niks = dipilih.value.map((d) => d.nik);
-    if (konfirmasiDuplikat.value) body.konfirmasi_duplikat = true;
+    if (pakaiKonfirmasi) body.konfirmasi_duplikat = true;
 
     const { data } = modeEdit.value
       ? await api.put(`/pengajuan/ijin/${encodeURIComponent(tiketEdit.value)}`, body)
@@ -1174,11 +1173,8 @@ async function kirim() {
     }
     sukses.value = data.message;
     tiketTerakhir.value = tiket;
-    perluKonfirmasi.value = false;
-    konfirmasiDuplikat.value = false;
 
     if (modeEdit.value) {
-      if (tabWa && !tabWa.closed) tabWa.close();
       toast.success(data.message || "Pengajuan izin berhasil diperbarui.", 4500);
       router.push({ name: "tracking-detail", params: { jenis: "ijin", tiket: tiketEdit.value } });
       return;
@@ -1186,7 +1182,6 @@ async function kirim() {
 
     const tiketList = Array.isArray(data.data?.tiket_list) ? data.data.tiket_list : [];
     if (tiketList.length > 1) {
-      if (tabWa && !tabWa.closed) tabWa.close();
       hasilPecah.value = tiketList.map((t: any) => {
         const st = String(t.status || "menunggu_atasan");
         const p = t.penerima || null;
@@ -1233,7 +1228,6 @@ async function kirim() {
       const tanpaApprover = statusAwal === "menunggu_atasan" && !data.data?.approver_nik;
       const langsungHrd = statusAwal === "menunggu_hrd";
       if (tanpaApprover) {
-        if (tabWa && !tabWa.closed) tabWa.close();
         waUrl.value = "";
         const ketAtasan =
           data.data?.peringatan_atasan ||
@@ -1244,7 +1238,6 @@ async function kirim() {
           [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } }]
         );
       } else if (langsungHrd) {
-        if (tabWa && !tabWa.closed) tabWa.close();
         waUrl.value = "";
         toast.success(
           data.message || `Pengajuan izin ${tiket} berhasil dikirim dan langsung menunggu persetujuan HRD.`,
@@ -1274,7 +1267,7 @@ async function kirim() {
           jumlahKaryawan: Number(data.data?.jumlah_karyawan || (tipe.value === "kolektif" ? dipilih.value.length : 1)),
           adaLampiran,
         });
-        arahkanTabWhatsapp(tabWa, waUrl.value);
+        arahkanTabWhatsapp(null, waUrl.value);
         toast.success(data.message || "Pengajuan izin berhasil dikirim.", 6000, [
           { label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } },
           { label: "Buka WhatsApp", href: waUrl.value },
@@ -1298,17 +1291,30 @@ async function kirim() {
       void muatBertingkat();
     }
   } catch (err: any) {
-    if (tabWa && !tabWa.closed) tabWa.close();
     waUrl.value = "";
     sukses.value = "";
+    if (err?.response?.status === 409 && err?.response?.data?.perlu_konfirmasi) {
+      gagal.value = false;
+      galat.value = "";
+      pesanDuplikat.value = pesanError(err);
+      dialogDuplikat.value = true;
+      return;
+    }
     gagal.value = true;
     galat.value = pesanError(err);
-    perluKonfirmasi.value = /konfirmasi_duplikat/i.test(galat.value);
-    if (perluKonfirmasi.value) toast.warning(galat.value, 5500);
-    else toast.error(galat.value);
+    toast.error(galat.value);
   } finally {
     memuat.value = false;
   }
+}
+
+function lanjutDuplikat() {
+  dialogDuplikat.value = false;
+  void kirim(true);
+}
+
+function batalDuplikat() {
+  dialogDuplikat.value = false;
 }
 
 onMounted(async () => {

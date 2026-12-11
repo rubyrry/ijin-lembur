@@ -1,6 +1,7 @@
 import pool from '../config/database.js'
 import { success, error, paginated } from '../helpers/response.js'
 import { hariKerjaIjin, selisihHariTanpaLibur } from '../helpers/hariKerjaIjin.js'
+import { cekBentrokLembur } from '../helpers/lemburOverlap.js'
 import { JENIS } from '../helpers/approvalConfig.js'
 import {
     AUTO_ACC_PREFIX,
@@ -95,8 +96,8 @@ function ringkasPenerima(p) {
  *
  * Aturan form diambil dari HRIS (ijinController.js / lemburController.js):
  *   - PAKAI_JAM2 = [2,4,5]; jenis 3 tanpa jam.
- *   - Duplikat NIK+tanggal: mode mandiri minta konfirmasi; mode kolektif
- *     SATU duplikat membatalkan seluruh batch (ijin2Controller.saveIjin2).
+ *   - Duplikat NIK+tanggal: mengembalikan 409 dengan flag `perlu_konfirmasi: true`
+ *     (cek `tijin` + `tpengajuan_ijin` aktif); lanjut bila `konfirmasi_duplikat: true`.
  *   - Lembur: jam wajib format HH:mm:ss (validasiJamLembur).
  *
  * Keputusan Hari 1: TANPA otorisasi kode ala Delphi. Persetujuan terjadi lewat
@@ -139,13 +140,64 @@ async function nomorTiket(tanggal, prefix, conn = pool) {
     return `${pfx}${String(10000 + m + 1).slice(-4)}`
 }
 
-/** Cek duplikat NIK+tanggal pada tijin (pola cekDuplikat HRIS). */
-async function sudahAdaIjin(nik, tanggal, conn = pool) {
-    const [rows] = await conn.query(
-        'SELECT 1 FROM tijin WHERE ij_tanggal = ? AND ij_nik = ? LIMIT 1',
-        [tanggal, nik]
+/**
+ * Cek duplikat izin untuk satu NIK pada rentang [tanggal, tanggal2]:
+ * 1. Dokumen yang sudah terbit di `tijin`.
+ * 2. Pengajuan aktif yang masih diproses di `tpengajuan_ijin` (selain `kecualiTiket` saat edit).
+ */
+async function cekDuplikatIjin(nik, tanggal, tanggal2, conn = pool, kecualiTiket = null) {
+    const tglAkhir = tanggal2 || tanggal
+    const [terbit] = await conn.query(
+        `SELECT DATE_FORMAT(ij_tanggal, '%Y-%m-%d') AS tanggal, ij_nomor AS nomor
+         FROM tijin
+         WHERE ij_nik = ? AND ij_tanggal BETWEEN ? AND ?
+         ORDER BY ij_tanggal ASC
+         LIMIT 1`,
+        [nik, tanggal, tglAkhir]
     )
-    return rows.length > 0
+    if (terbit.length > 0) {
+        return { sumber: 'tijin', tanggal: terbit[0].tanggal, nomor: terbit[0].nomor }
+    }
+
+    const params = [nik, tglAkhir, tanggal]
+    let sqlKecuali = ''
+    if (kecualiTiket) {
+        sqlKecuali = ' AND h.pj_tiket <> ?'
+        params.push(kecualiTiket)
+    }
+    const [aktif] = await conn.query(
+        `SELECT h.pj_tiket AS tiket,
+                DATE_FORMAT(h.pj_ij_tanggal, '%Y-%m-%d') AS tanggal,
+                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%Y-%m-%d') AS tanggal2
+         FROM tpengajuan_ijin h
+         INNER JOIN tpengajuan_ijin_dtl d ON d.pj_tiket = h.pj_tiket
+         WHERE d.pj_nik = ?
+           AND h.pj_status IN ('menunggu_atasan', 'menunggu_manager', 'menunggu_hrd')
+           AND h.pj_ij_tanggal <= ?
+           AND COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal) >= ?${sqlKecuali}
+           AND NOT EXISTS (
+               SELECT 1 FROM tpengajuan_approval a
+               WHERE a.pa_jenis = 'ijin' AND a.pa_tiket = h.pj_tiket
+                 AND a.pa_nik = d.pj_nik AND a.pa_status = 2
+           )
+         ORDER BY h.pj_ij_tanggal ASC
+         LIMIT 1`,
+        params
+    )
+    if (aktif.length > 0) {
+        const a = aktif[0]
+        const rentang = a.tanggal2 && a.tanggal2 !== a.tanggal ? `${a.tanggal} s.d. ${a.tanggal2}` : a.tanggal
+        return { sumber: 'pengajuan', tanggal: rentang, tiket: a.tiket }
+    }
+    return null
+}
+
+function pesanDuplikatIjin(nik, dup) {
+    if (dup.sumber === 'tijin') {
+        const ref = dup.nomor ? ` (nomor ${dup.nomor})` : ''
+        return `NIK ${nik} sudah memiliki izin pada tanggal ${dup.tanggal}${ref}. Apakah tetap ingin melanjutkan pengajuan?`
+    }
+    return `NIK ${nik} sudah memiliki pengajuan izin yang masih diproses pada tanggal ${dup.tanggal} (tiket ${dup.tiket}). Apakah tetap ingin melanjutkan pengajuan?`
 }
 
 /**
@@ -384,22 +436,16 @@ export const buatPengajuanIjin = async (req, res, next) => {
             if (k.length === 0) return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
         }
 
-        // Duplikat: kolektif membatalkan seluruh batch; mandiri minta konfirmasi.
-        for (const nik of niks) {
-            if (await sudahAdaIjin(nik, tanggal, conn)) {
-                if (tipe === 'kolektif') {
-                    return error(
-                        res,
-                        `NIK ${nik} sudah punya izin pada tanggal tersebut — seluruh pengajuan dibatalkan`,
-                        409
-                    )
-                }
-                if (!b.konfirmasi_duplikat) {
-                    return error(
-                        res,
-                        `NIK ${nik} sudah punya izin pada tanggal tersebut. Kirim konfirmasi_duplikat=true untuk melanjutkan.`,
-                        409
-                    )
+        // Duplikat NIK+tanggal: minta konfirmasi (Lanjut) jika belum dikonfirmasi.
+        if (!b.konfirmasi_duplikat) {
+            for (const nik of niks) {
+                const dup = await cekDuplikatIjin(nik, tanggal, tanggal2, conn)
+                if (dup) {
+                    return res.status(409).json({
+                        success: false,
+                        message: pesanDuplikatIjin(nik, dup),
+                        perlu_konfirmasi: true,
+                    })
                 }
             }
         }
@@ -585,6 +631,10 @@ export const buatPengajuanLembur = async (req, res, next) => {
             const masalah = await validasiAbsensiLembur(conn, detail)
             if (masalah.length > 0) return error(res, masalah.join('; '), 422)
         }
+
+        // Opsi A: tolak jika jam lembur bentrok pada NIK + tanggal yang sama.
+        const bentrok = await cekBentrokLembur(conn, detail)
+        if (bentrok) return error(res, bentrok.pesan, 409)
 
         // Tanggal jadul TIDAK memblokir lembur — persetujuan lewat alur
         // Atasan -> Manager -> HRD (keputusan: tanpa otorisasi).
@@ -1211,23 +1261,16 @@ export const editPengajuanIjin = async (req, res, next) => {
             }
         }
 
-        for (const nik of niks) {
-            if (await sudahAdaIjin(nik, tanggal, conn)) {
-                if (tipe === 'kolektif') {
+        if (!b.konfirmasi_duplikat) {
+            for (const nik of niks) {
+                const dup = await cekDuplikatIjin(nik, tanggal, tanggal2, conn, tiket)
+                if (dup) {
                     await conn.rollback()
-                    return error(
-                        res,
-                        `NIK ${nik} sudah punya izin pada tanggal tersebut — seluruh pengajuan dibatalkan`,
-                        409
-                    )
-                }
-                if (!b.konfirmasi_duplikat) {
-                    await conn.rollback()
-                    return error(
-                        res,
-                        `NIK ${nik} sudah punya izin pada tanggal tersebut. Kirim konfirmasi_duplikat=true untuk melanjutkan.`,
-                        409
-                    )
+                    return res.status(409).json({
+                        success: false,
+                        message: pesanDuplikatIjin(nik, dup),
+                        perlu_konfirmasi: true,
+                    })
                 }
             }
         }
@@ -1450,6 +1493,12 @@ export const editPengajuanLembur = async (req, res, next) => {
                 await conn.rollback()
                 return error(res, masalah.join('; '), 422)
             }
+        }
+
+        const bentrok = await cekBentrokLembur(conn, detail, { kecualiTiket: tiket })
+        if (bentrok) {
+            await conn.rollback()
+            return error(res, bentrok.pesan, 409)
         }
 
         const pabrikHeader =

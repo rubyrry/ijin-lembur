@@ -235,6 +235,94 @@ export async function daftarApproval(conn, { peran, jenis, nik, status, dari, sa
 }
 
 /** Detail pengajuan + daftar karyawan + jejak approval + penerima berikutnya. */
+function tglYmd(v) {
+    if (!v) return ''
+    if (v instanceof Date) {
+        const y = v.getFullYear()
+        const m = String(v.getMonth() + 1).padStart(2, '0')
+        const d = String(v.getDate()).padStart(2, '0')
+        return `${y}-${m}-${d}`
+    }
+    return String(v).slice(0, 10)
+}
+
+/**
+ * Ambil daftar izin lain pada rentang tanggal yang sama (baik yang sudah terbit
+ * di `tijin` maupun pengajuan aktif di `tpengajuan_ijin`), selain tiket ini sendiri.
+ */
+async function ambilIzinLain(conn, { tiket, niks, tanggal, tanggal2, namaMap }) {
+    if (!niks.length || !tanggal) return []
+    const tglAwal = tglYmd(tanggal)
+    const tglAkhir = tglYmd(tanggal2) || tglAwal
+    if (!tglAwal) return []
+
+    const [terbit] = await conn.query(
+        `SELECT i.ij_nik AS nik,
+                DATE_FORMAT(i.ij_tanggal, '%Y-%m-%d') AS tanggal,
+                i.ij_nomor AS referensi,
+                COALESCE(j.ji_keterangan, '') AS jenis_izin
+         FROM tijin i
+         LEFT JOIN tjenisijin j ON j.ji_id = i.ij_ji_id
+         WHERE i.ij_nik IN (${inClause(niks)})
+           AND i.ij_tanggal BETWEEN ? AND ?
+           AND (i.no_tiket IS NULL OR i.no_tiket <> ?)
+         ORDER BY i.ij_tanggal ASC, i.ij_nomor ASC`,
+        [...niks, tglAwal, tglAkhir, tiket]
+    )
+
+    const [aktif] = await conn.query(
+        `SELECT d.pj_nik AS nik,
+                h.pj_tiket AS referensi,
+                h.pj_status AS status,
+                DATE_FORMAT(h.pj_ij_tanggal, '%Y-%m-%d') AS tanggal,
+                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%Y-%m-%d') AS tanggal2,
+                COALESCE(j.ji_keterangan, '') AS jenis_izin
+         FROM tpengajuan_ijin h
+         INNER JOIN tpengajuan_ijin_dtl d ON d.pj_tiket = h.pj_tiket
+         LEFT JOIN tjenisijin j ON j.ji_id = h.pj_ji_id
+         WHERE d.pj_nik IN (${inClause(niks)})
+           AND h.pj_tiket <> ?
+           AND h.pj_status IN ('menunggu_atasan', 'menunggu_manager', 'menunggu_hrd')
+           AND h.pj_ij_tanggal <= ?
+           AND COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal) >= ?
+           AND NOT EXISTS (
+               SELECT 1 FROM tpengajuan_approval a
+               WHERE a.pa_jenis = 'ijin' AND a.pa_tiket = h.pj_tiket
+                 AND a.pa_nik = d.pj_nik AND a.pa_status = 2
+           )
+         ORDER BY h.pj_ij_tanggal ASC, h.pj_tiket ASC`,
+        [...niks, tiket, tglAkhir, tglAwal]
+    )
+
+    const hasil = []
+    for (const r of terbit) {
+        const nik = String(r.nik)
+        hasil.push({
+            nik,
+            nama: namaMap.get(nik) || nik,
+            sumber: 'terbit',
+            tanggal: r.tanggal,
+            jenis_izin: r.jenis_izin || 'Izin',
+            referensi: r.referensi,
+            status_label: 'Sudah Terbit',
+        })
+    }
+    for (const r of aktif) {
+        const nik = String(r.nik)
+        const rentang = r.tanggal2 && r.tanggal2 !== r.tanggal ? `${r.tanggal} s.d. ${r.tanggal2}` : r.tanggal
+        hasil.push({
+            nik,
+            nama: namaMap.get(nik) || nik,
+            sumber: 'pengajuan',
+            tanggal: rentang,
+            jenis_izin: r.jenis_izin || 'Izin',
+            referensi: r.referensi,
+            status_label: STATUS_LABEL[r.status] || r.status,
+        })
+    }
+    return hasil
+}
+
 export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
     const cfg = cfgJenis(jenis)
     if (!['atasan', 'manager', 'hrd'].includes(peran)) throw gagal('Peran approval tidak valid', 400)
@@ -368,6 +456,18 @@ export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
     )
     const statusHeaderVal = String(header[cfg.status] || '')
 
+    let izinLain = []
+    if (jenis === 'ijin' && dtlNiks.length > 0) {
+        const namaKarMap = new Map(daftarKaryawan.map((k) => [String(k.nik), k.nama || String(k.nik)]))
+        izinLain = await ambilIzinLain(conn, {
+            tiket,
+            niks: dtlNiks,
+            tanggal: header.pj_ij_tanggal,
+            tanggal2: header.pj_ij_tanggal2,
+            namaMap: namaKarMap,
+        })
+    }
+
     return {
         ...header,
         jenis_nama: jenisNama,
@@ -393,6 +493,7 @@ export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
         approval,
         lampiran,
         lampiran_list: lampiranList,
+        izin_lain: izinLain,
     }
 }
 

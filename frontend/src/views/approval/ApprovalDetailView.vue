@@ -224,6 +224,13 @@
             <span v-if="r.keterangan">· {{ r.keterangan }}</span>
           </div>
           <div v-if="k.nomor_dokumen" class="ket">Dokumen: {{ k.nomor_dokumen }}</div>
+          <div
+            v-if="bisaProses && izinLainNik(k.nik).length > 0"
+            class="ket"
+            style="color: #92400e; font-weight: 600; margin-top: 2px"
+          >
+            Punya izin lain di tanggal sama ({{ izinLainNik(k.nik).map((x) => `${x.jenis_izin} · ${x.referensi}`).join("; ") }})
+          </div>
           <span v-if="statusKaryawan(k.nik)" class="badge" :class="badgeKaryawan(k.nik)">
             {{ statusKaryawan(k.nik) }}
           </span>
@@ -231,6 +238,21 @@
       </component>
 
       <template v-if="bisaProses">
+        <div
+          v-if="izinLain.length > 0"
+          class="notif notif-peringatan"
+          style="margin-top: 12px"
+          role="alert"
+        >
+          <strong>Perhatian — Karyawan Sudah Memiliki Izin pada Tanggal Tersebut:</strong>
+          <ul style="margin: 6px 0 0 18px; padding: 0; font-size: 13px">
+            <li v-for="(item, idx) in izinLain" :key="`${item.nik}-${item.referensi}-${idx}`">
+              <strong>{{ formatNama(item.nama) || item.nik }}</strong> ({{ item.nik }}) —
+              {{ item.jenis_izin }} tgl {{ item.tanggal }}
+              (<code>{{ item.referensi }}</code> · {{ item.status_label }})
+            </li>
+          </ul>
+        </div>
         <div class="judul-bagian">Keputusan Anda ({{ labelPeran }})</div>
         <div class="kartu">
           <div class="field">
@@ -531,6 +553,12 @@ const labelTombolTolak = computed(() =>
   daftar.value.length <= 1 ? "Tolak Pengajuan" : `Tolak ${dipilih.value.length} Karyawan`
 );
 const daftar = computed<any[]>(() => data.value?.daftar_karyawan || []);
+const izinLain = computed<any[]>(() =>
+  Array.isArray(data.value?.izin_lain) ? data.value.izin_lain : []
+);
+function izinLainNik(nik: string): any[] {
+  return izinLain.value.filter((x) => String(x.nik) === String(nik));
+}
 const bisaPilihBanyak = computed(() => bisaProses.value && daftar.value.length > 1);
 
 function cocokTahapIni(paTahap: unknown): boolean {
