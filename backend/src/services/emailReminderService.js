@@ -136,7 +136,7 @@ async function isHariLiburAtauMinggu(conn, tglIso, hari) {
 
 export async function kirimEmailTesUntukNik(nik) {
     const [rows] = await pool.query(
-        `SELECT kar_Nik, kar_nama, kar_email,
+        `SELECT kar_Nik, kar_nama, reminder_email,
                 (SELECT COUNT(*) FROM tpengajuan_ijin WHERE pj_approver_nik = tkaryawan.kar_Nik AND pj_status IN ('menunggu_atasan','menunggu_manager')) AS jml_ijin,
                 (SELECT COUNT(*) FROM tpengajuan_lembur WHERE pl_approver_nik = tkaryawan.kar_Nik AND pl_status IN ('menunggu_atasan','menunggu_manager')) AS jml_lembur
          FROM tkaryawan WHERE kar_Nik = ? LIMIT 1`,
@@ -148,7 +148,7 @@ export async function kirimEmailTesUntukNik(nik) {
         throw err
     }
     const u = rows[0]
-    const email = String(u.kar_email || '').trim()
+    const email = String(u.reminder_email || '').trim()
     const cek = validasiEmail(email)
     if (!email || !cek.ok) {
         const err = new Error('Simpan alamat email yang valid terlebih dahulu sebelum mengirim email tes.')
@@ -187,7 +187,7 @@ export async function jalankanReminderJam(jamTarget, { paksa = false } = {}) {
         }
 
         const [penerima] = await pool.query(
-            `SELECT k.kar_Nik AS nik, k.kar_nama AS nama, k.kar_email AS email,
+            `SELECT k.kar_Nik AS nik, k.kar_nama AS nama, k.reminder_email AS email,
                     (SELECT COUNT(*) FROM tpengajuan_ijin pi
                      WHERE pi.pj_approver_nik = k.kar_Nik
                        AND pi.pj_status IN ('menunggu_atasan', 'menunggu_manager')) AS jml_ijin,
@@ -196,7 +196,7 @@ export async function jalankanReminderJam(jamTarget, { paksa = false } = {}) {
                        AND pl.pl_status IN ('menunggu_atasan', 'menunggu_manager')) AS jml_lembur
              FROM tkaryawan k
              WHERE k.kar_status_aktif = 1
-               AND k.kar_email IS NOT NULL AND TRIM(k.kar_email) LIKE '%@%'
+               AND k.reminder_email IS NOT NULL AND TRIM(k.reminder_email) LIKE '%@%'
                AND COALESCE(k.reminder_email_jam, 0) = ?
                AND (k.reminder_email_terakhir IS NULL OR k.reminder_email_terakhir < ?)
              HAVING (jml_ijin + jml_lembur) > 0`,

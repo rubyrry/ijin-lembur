@@ -39,6 +39,7 @@ export interface Profil {
   status_bpjs_kode?: number;
   status_bpjs?: string;
   email?: string | null;
+  reminder_email?: string | null;
   reminder_email_jam?: number;
   atasan_nik?: string | null;
   atasan_nama?: string | null;

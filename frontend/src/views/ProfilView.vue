@@ -97,8 +97,8 @@
     <div v-if="punyaBawahan" class="kartu">
       <div class="rem-head">
         <div class="judul-bagian" style="margin:0">Pengingat Email Harian</div>
-        <span class="rem-badge" :class="jamTersimpan > 0 && p?.email ? 'is-aktif' : 'is-nonaktif'">
-          {{ jamTersimpan > 0 && p?.email ? `Aktif · ${labelJamReminder(jamTersimpan)}` : "Nonaktif" }}
+        <span class="rem-badge" :class="jamTersimpan > 0 && emailTersimpan ? 'is-aktif' : 'is-nonaktif'">
+          {{ jamTersimpan > 0 && emailTersimpan ? `Aktif · ${labelJamReminder(jamTersimpan)}` : "Nonaktif" }}
         </span>
       </div>
       <Transition name="tab-fade">
@@ -120,7 +120,7 @@
             :disabled="menyimpanRem"
           />
           <button
-            v-if="p?.email && emailReminder.trim() !== p.email"
+            v-if="!emailTersimpan && p?.email && emailReminder.trim() !== p.email"
             type="button"
             class="rem-saran-btn"
             :disabled="menyimpanRem"
@@ -158,7 +158,7 @@
           </div>
         </div>
 
-        <div v-if="emailPerluSimpan || (jamTersimpan > 0 && p?.email)" class="rem-actions">
+        <div v-if="emailPerluSimpan || emailTersimpan" class="rem-actions">
           <button
             v-if="emailPerluSimpan"
             class="btn"
@@ -168,7 +168,7 @@
             {{ menyimpanRem ? "Menyimpan..." : "Simpan Email" }}
           </button>
           <button
-            v-if="jamTersimpan > 0 && p?.email"
+            v-if="emailTersimpan"
             type="button"
             class="btn btn-sekunder"
             :disabled="menyimpanRem || mengirimTes"
@@ -353,11 +353,8 @@ const remSukses = ref("");
 const remGalat = ref("");
 
 const jamTersimpan = computed(() => Number(p.value?.reminder_email_jam ?? 0));
-const emailPerluSimpan = computed(() => {
-  const isi = emailReminder.value.trim();
-  if (!isi) return false;
-  return jamTersimpan.value === 0 || isi !== (p.value?.email || "");
-});
+const emailTersimpan = computed(() => (p.value?.reminder_email || "").trim());
+const emailPerluSimpan = computed(() => emailReminder.value.trim() !== emailTersimpan.value);
 
 function labelJamReminder(jam: number): string {
   return OPSI_JAM_REMINDER.find((o) => o.value === jam)?.label || `${jam}:00 WIB`;
@@ -401,9 +398,8 @@ watch(
   p,
   (val) => {
     if (!val) return;
-    const jam = Number(val.reminder_email_jam ?? 0);
-    jamReminder.value = jam;
-    emailReminder.value = jam > 0 ? val.email || "" : "";
+    jamReminder.value = Number(val.reminder_email_jam ?? 0);
+    emailReminder.value = val.reminder_email || "";
   },
   { immediate: true }
 );

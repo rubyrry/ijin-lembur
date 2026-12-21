@@ -232,6 +232,22 @@ EXECUTE stmt6i;
 DEALLOCATE PREPARE stmt6i;
 
 -- Preferensi pengingat email harian atasan/manager pada tkaryawan
+SET @sql6b = (
+    SELECT IF(
+        EXISTS(
+            SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'tkaryawan'
+              AND COLUMN_NAME = 'reminder_email'
+        ),
+        'SELECT "Kolom tkaryawan.reminder_email sudah ada" AS info',
+        'ALTER TABLE tkaryawan ADD COLUMN reminder_email VARCHAR(100) NULL DEFAULT NULL COMMENT ''Alamat email khusus pengingat harian SIP (terpisah dari kar_email HRIS)'' AFTER kar_email'
+    )
+);
+PREPARE stmt6b FROM @sql6b;
+EXECUTE stmt6b;
+DEALLOCATE PREPARE stmt6b;
+
 SET @sql7 = (
     SELECT IF(
         EXISTS(
@@ -241,7 +257,7 @@ SET @sql7 = (
               AND COLUMN_NAME = 'reminder_email_jam'
         ),
         'SELECT "Kolom tkaryawan.reminder_email_jam sudah ada" AS info',
-        'ALTER TABLE tkaryawan ADD COLUMN reminder_email_jam TINYINT(4) NOT NULL DEFAULT 0 COMMENT ''Jam kirim email reminder WIB: 0=nonaktif, 8=08.00, 9=09.00'' AFTER kar_email'
+        'ALTER TABLE tkaryawan ADD COLUMN reminder_email_jam TINYINT(4) NOT NULL DEFAULT 0 COMMENT ''Jam kirim email reminder WIB: 0=nonaktif, 8=08.00, 9=09.00'' AFTER reminder_email'
     )
 );
 PREPARE stmt7 FROM @sql7;

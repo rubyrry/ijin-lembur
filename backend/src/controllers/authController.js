@@ -82,6 +82,7 @@ async function profilKaryawan(nik, conn = pool) {
                 k.kar_no_NAKER AS no_bpjs_ketenagakerjaan,
                 k.kar_status_BPJS AS status_bpjs_kode,
                 k.kar_email AS email,
+                k.reminder_email AS reminder_email,
                 COALESCE(k.reminder_email_jam, 0) AS reminder_email_jam,
                 k.kar_nik_atasan AS atasan_nik, a.kar_nama AS atasan_nama,
                 a.kar_notelp AS atasan_telp, a.kar_jenkel AS atasan_jenkel,
@@ -175,6 +176,7 @@ function formatUserProfil(profil, roles) {
         status_bpjs_kode: Number(profil.status_bpjs_kode || 0),
         status_bpjs: labelStatusBpjs(profil.status_bpjs_kode),
         email: String(profil.email || '').trim() || null,
+        reminder_email: String(profil.reminder_email || '').trim() || null,
         reminder_email_jam: Number(profil.reminder_email_jam ?? 0),
         atasan_nik: profil.atasan_nik || null,
         atasan_nama: profil.atasan_nama || null,
@@ -446,14 +448,17 @@ export const updatePreferensiReminder = async (req, res, next) => {
         if (!cekJam.ok) return error(res, cekJam.pesan, 400)
 
         await pool.query(
-            'UPDATE tkaryawan SET kar_email = ?, reminder_email_jam = ? WHERE kar_Nik = ?',
+            'UPDATE tkaryawan SET reminder_email = ?, reminder_email_jam = ? WHERE kar_Nik = ?',
             [cekEmail.email || null, cekJam.jam, nik]
         )
-        const labelJam = cekJam.jam === 0 ? 'nonaktif' : `pukul 0${cekJam.jam}:00 WIB`
+        const pesan =
+            cekJam.jam === 0 && cekEmail.email
+                ? 'Email pengingat disimpan. Pilih jam pengiriman (08:00 atau 09:00 WIB) untuk mengaktifkan.'
+                : `Pengaturan pengingat email disimpan (${cekJam.jam === 0 ? 'nonaktif' : `pukul 0${cekJam.jam}:00 WIB`})`
         success(
             res,
-            { email: cekEmail.email || null, reminder_email_jam: cekJam.jam },
-            `Pengaturan pengingat email disimpan (${labelJam})`
+            { reminder_email: cekEmail.email || null, reminder_email_jam: cekJam.jam },
+            pesan
         )
     } catch (err) {
         next(err)

@@ -231,8 +231,10 @@ ALTER TABLE `tkaryawan`
     COMMENT 'NIK/user HRIS pengubah password terakhir (sistem saat seed)' AFTER `pwd_mobile_aktif`,
   ADD COLUMN IF NOT EXISTS `pwd_mobile_diubah_pada` datetime NULL DEFAULT NULL
     COMMENT 'Waktu ubah password mobile terakhir' AFTER `pwd_mobile_diubah_oleh`,
+  ADD COLUMN IF NOT EXISTS `reminder_email` varchar(100) NULL DEFAULT NULL
+    COMMENT 'Alamat email khusus pengingat harian SIP (terpisah dari kar_email HRIS)' AFTER `kar_email`,
   ADD COLUMN IF NOT EXISTS `reminder_email_jam` tinyint(4) NOT NULL DEFAULT 0
-    COMMENT 'Jam kirim email reminder WIB: 8=08.00, 9=09.00, 0=nonaktif' AFTER `kar_email`,
+    COMMENT 'Jam kirim email reminder WIB: 0=nonaktif, 8=08.00, 9=09.00' AFTER `reminder_email`,
   ADD COLUMN IF NOT EXISTS `reminder_email_terakhir` date NULL DEFAULT NULL
     COMMENT 'Tanggal terakhir email reminder berhasil dikirim (anti kirim ganda)' AFTER `reminder_email_jam`,
   ADD KEY IF NOT EXISTS `idx_tkaryawan_pwd_mobile` (`pwd_mobile_aktif`);
