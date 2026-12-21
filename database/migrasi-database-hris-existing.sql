@@ -68,7 +68,7 @@ ALTER TABLE `tkaryawan`
   ADD COLUMN IF NOT EXISTS `pwd_mobile_diubah_pada` datetime NULL DEFAULT NULL
     COMMENT 'Waktu ubah password mobile terakhir'
     AFTER `pwd_mobile_diubah_oleh`,
-  ADD COLUMN IF NOT EXISTS `reminder_email_jam` tinyint(4) NOT NULL DEFAULT 8
+  ADD COLUMN IF NOT EXISTS `reminder_email_jam` tinyint(4) NOT NULL DEFAULT 0
     COMMENT 'Jam kirim email reminder WIB: 8=08.00, 9=09.00, 0=nonaktif'
     AFTER `kar_email`,
   ADD COLUMN IF NOT EXISTS `reminder_email_terakhir` date NULL DEFAULT NULL

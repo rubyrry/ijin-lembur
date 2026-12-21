@@ -95,7 +95,12 @@
     </div>
 
     <div v-if="punyaBawahan" class="kartu">
-      <div class="judul-bagian" style="margin-top:0">Pengingat Email Harian</div>
+      <div class="rem-head">
+        <div class="judul-bagian" style="margin:0">Pengingat Email Harian</div>
+        <span class="rem-badge" :class="jamTersimpan > 0 && p?.email ? 'is-aktif' : 'is-nonaktif'">
+          {{ jamTersimpan > 0 && p?.email ? `Aktif · ${labelJamReminder(jamTersimpan)}` : "Nonaktif" }}
+        </span>
+      </div>
       <Transition name="tab-fade">
         <div v-if="remSukses" class="notif notif-sukses" role="status">{{ remSukses }}</div>
       </Transition>
@@ -114,6 +119,15 @@
             placeholder="nama@email.com"
             :disabled="menyimpanRem"
           />
+          <button
+            v-if="p?.email && emailReminder.trim() !== p.email"
+            type="button"
+            class="rem-saran-btn"
+            :disabled="menyimpanRem"
+            @click="emailReminder = p.email"
+          >
+            Gunakan email: <strong>{{ p.email }}</strong>
+          </button>
           <div class="bantuan">
             Rekap pengajuan izin &amp; lembur yang menunggu persetujuan Anda akan dikirim 1&times; per hari kerja (melewati Minggu &amp; hari libur).
           </div>
@@ -144,9 +158,9 @@
           </div>
         </div>
 
-        <div v-if="emailReminder.trim() !== (p?.email || '') || p?.email" class="rem-actions">
+        <div v-if="emailPerluSimpan || (jamTersimpan > 0 && p?.email)" class="rem-actions">
           <button
-            v-if="emailReminder.trim() !== (p?.email || '')"
+            v-if="emailPerluSimpan"
             class="btn"
             type="submit"
             :disabled="menyimpanRem || mengirimTes"
@@ -154,7 +168,7 @@
             {{ menyimpanRem ? "Menyimpan..." : "Simpan Email" }}
           </button>
           <button
-            v-if="p?.email"
+            v-if="jamTersimpan > 0 && p?.email"
             type="button"
             class="btn btn-sekunder"
             :disabled="menyimpanRem || mengirimTes"
@@ -331,14 +345,19 @@ const OPSI_JAM_REMINDER = [
   { value: 0, label: "Nonaktif" },
 ];
 const emailReminder = ref("");
-const jamReminder = ref<number>(8);
+const jamReminder = ref<number>(0);
 const konfirmasiJamTarget = ref<number | null>(null);
 const menyimpanRem = ref(false);
 const mengirimTes = ref(false);
 const remSukses = ref("");
 const remGalat = ref("");
 
-const jamTersimpan = computed(() => Number(p.value?.reminder_email_jam ?? 8));
+const jamTersimpan = computed(() => Number(p.value?.reminder_email_jam ?? 0));
+const emailPerluSimpan = computed(() => {
+  const isi = emailReminder.value.trim();
+  if (!isi) return false;
+  return jamTersimpan.value === 0 || isi !== (p.value?.email || "");
+});
 
 function labelJamReminder(jam: number): string {
   return OPSI_JAM_REMINDER.find((o) => o.value === jam)?.label || `${jam}:00 WIB`;
@@ -382,8 +401,9 @@ watch(
   p,
   (val) => {
     if (!val) return;
-    emailReminder.value = val.email || "";
-    jamReminder.value = Number(val.reminder_email_jam ?? 8);
+    const jam = Number(val.reminder_email_jam ?? 0);
+    jamReminder.value = jam;
+    emailReminder.value = jam > 0 ? val.email || "" : "";
   },
   { immediate: true }
 );
@@ -714,5 +734,55 @@ onUnmounted(() => {
 .rem-modal-leave-to .rem-modal-card {
   opacity: 0;
   transform: translateY(10px) scale(0.96);
+}
+
+.rem-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.rem-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rem-badge.is-aktif {
+  background: var(--status-success-bg, rgba(16, 185, 129, 0.14));
+  color: var(--status-success-text, #047857);
+}
+
+.rem-badge.is-nonaktif {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.rem-saran-btn {
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-strong, var(--border-default));
+  background: var(--bg-subtle);
+  color: var(--brand-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 120ms ease;
+}
+
+.rem-saran-btn:hover {
+  background: var(--bg-hover, var(--bg-subtle));
+}
+
+.rem-saran-btn:active {
+  transform: scale(0.98);
 }
 </style>

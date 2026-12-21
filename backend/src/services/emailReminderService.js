@@ -197,7 +197,7 @@ export async function jalankanReminderJam(jamTarget, { paksa = false } = {}) {
              FROM tkaryawan k
              WHERE k.kar_status_aktif = 1
                AND k.kar_email IS NOT NULL AND TRIM(k.kar_email) LIKE '%@%'
-               AND COALESCE(k.reminder_email_jam, 8) = ?
+               AND COALESCE(k.reminder_email_jam, 0) = ?
                AND (k.reminder_email_terakhir IS NULL OR k.reminder_email_terakhir < ?)
              HAVING (jml_ijin + jml_lembur) > 0`,
             [jamTarget, w.tanggal]

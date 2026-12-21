@@ -241,7 +241,7 @@ SET @sql7 = (
               AND COLUMN_NAME = 'reminder_email_jam'
         ),
         'SELECT "Kolom tkaryawan.reminder_email_jam sudah ada" AS info',
-        'ALTER TABLE tkaryawan ADD COLUMN reminder_email_jam TINYINT(4) NOT NULL DEFAULT 8 COMMENT ''Jam kirim email reminder WIB: 8=08.00, 9=09.00, 0=nonaktif'' AFTER kar_email'
+        'ALTER TABLE tkaryawan ADD COLUMN reminder_email_jam TINYINT(4) NOT NULL DEFAULT 0 COMMENT ''Jam kirim email reminder WIB: 0=nonaktif, 8=08.00, 9=09.00'' AFTER kar_email'
     )
 );
 PREPARE stmt7 FROM @sql7;
