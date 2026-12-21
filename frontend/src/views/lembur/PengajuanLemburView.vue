@@ -1,10 +1,18 @@
 <template>
   <div>
-    <h1 class="judul-halaman">Ajukan Lembur</h1>
-    <p class="sub-halaman">Isi rincian waktu dan pekerjaan.</p>
+    <div class="lembur-head-row">
+      <div>
+        <h1 class="judul-halaman">Ajukan Lembur</h1>
+        <p class="sub-halaman">Isi rincian waktu dan pekerjaan.</p>
+      </div>
+      <button type="button" class="btn-aturan-lembur" @click="bukaPopupAturan">
+        <Icon name="info" size="sm" />
+        <span>Aturan Lembur</span>
+      </button>
+    </div>
 
-    <!-- Toggle Mandiri / Kolektif -->
-    <div class="tab-bar is-sliding" :class="{ 'is-second': tipe === 'kolektif' }">
+    <!-- Toggle Mandiri / Kolektif (khusus Atasan/Leader ke atas) -->
+    <div v-if="auth.bolehKolektif" class="tab-bar is-sliding" :class="{ 'is-second': tipe === 'kolektif' }">
       <span class="tab-slider" aria-hidden="true" />
       <button
         type="button"
@@ -59,7 +67,7 @@
           <AppDateTimeInput v-model="tanggalKolektif" type="date" show-day required />
           <div v-if="cobaKirim && !tanggalKolektif" class="field-error">Tanggal lembur wajib diisi.</div>
         </div>
-        <div class="cakupan-terkunci" :class="{ 'is-error': cobaKirim && (!filter.pabrik || !filter.departemen) }">
+        <div class="cakupan-terkunci">
           <span class="cakupan-terkunci-ikon" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
@@ -67,14 +75,8 @@
             </svg>
           </span>
           <div class="cakupan-terkunci-teks">
-            <div class="cakupan-terkunci-nilai">
-              {{ opsiPabrik.find((o) => o.value === filter.pabrik)?.label || filter.pabrik || "Pabrik belum diatur" }}
-              · {{ opsiDepartemen.find((o) => o.value === filter.departemen)?.label || filter.departemen || "Departemen belum diatur" }}
-            </div>
-            <div class="cakupan-terkunci-ket">Hanya dapat mengajukan untuk karyawan sepabrik &amp; sedepartemen dengan Anda</div>
-            <div v-if="cobaKirim && (!filter.pabrik || !filter.departemen)" class="field-error" style="margin-top: 4px">
-              Data pabrik/departemen akun Anda belum lengkap.
-            </div>
+            <div class="cakupan-terkunci-nilai">Bawahan Anda (termasuk diri sendiri)</div>
+            <div class="cakupan-terkunci-ket">Hanya dapat memilih bawahan aktif di bawah Anda atau diri sendiri</div>
           </div>
         </div>
 
@@ -115,19 +117,18 @@
         <div class="field" :class="{ 'is-error': cobaKirim && baris.length === 0 }">
           <label class="wajib">Pilih Karyawan</label>
           <KaryawanPickerModal
-            :pabrik="filter.pabrik"
-            :pabrik-label="labelPabrik"
-            :departemen="filter.departemen"
-            :departemen-label="labelDepartemen"
+            cakupan="bawahan"
             :jabatan="filter.jabatan"
             :jabatan-label="labelJabatan"
             :bagian="filter.bagian"
             :selected-items="selectedKaryawan"
-            :disabled="!filter.pabrik || !filter.departemen"
             @confirm="terapkanPilihanKaryawan"
           />
           <div class="bantuan">
-            Klik untuk memilih karyawan sepabrik &amp; sedepartemen (dapat disaring lagi menurut jabatan/bagian).
+            Klik untuk memilih bawahan Anda atau diri sendiri (dapat disaring menurut jabatan/bagian).
+          </div>
+          <div v-if="memilihDiriSendiri" class="notif notif-peringatan" style="margin-top: 8px; margin-bottom: 0">
+            <strong>Perhatian:</strong> Anda ikut memilih <strong>diri sendiri</strong> dalam pengajuan kolektif ini. Pastikan memang ingin mengajukan untuk diri sendiri bersama bawahan.
           </div>
           <div v-if="cobaKirim && baris.length === 0" class="field-error">
             Minimal satu karyawan wajib dipilih.
@@ -142,12 +143,12 @@
           <div class="field" style="margin-bottom:0">
             <div class="jam-sebaris">
               <div class="field">
-                <label>Jam Mulai</label>
-                <AppDateTimeInput v-model="bawaan.jam_mulai" type="time" />
+                <label>Jam Mulai Lembur</label>
+                <AppDateTimeInput v-model="bawaan.jam_mulai" type="time" only-half-hour />
               </div>
               <div class="field" :class="{ 'is-error': jamLebihAwal(bawaan.jam_mulai, bawaan.jam_akhir) }">
-                <label>Jam Selesai</label>
-                <AppDateTimeInput v-model="bawaan.jam_akhir" type="time" />
+                <label>Jam Selesai Lembur</label>
+                <AppDateTimeInput v-model="bawaan.jam_akhir" type="time" only-half-hour />
                 <div v-if="jamLebihAwal(bawaan.jam_mulai, bawaan.jam_akhir)" class="field-error">
                   Jam akhir lebih awal dari jam mulai.
                 </div>
@@ -162,10 +163,16 @@
                 placeholder="Opsional, bisa disesuaikan per orang di bawah"
               />
             </div>
-            <label class="lembur-check">
-              <input v-model="bawaan.panggilan" type="checkbox" />
-              <span>Panggilan</span>
-            </label>
+            <div class="lembur-check-row">
+              <label class="lembur-check">
+                <input v-model="bawaan.panggilan" type="checkbox" />
+                <span>Panggilan</span>
+              </label>
+              <label class="lembur-check">
+                <input v-model="bawaan.hari_libur" type="checkbox" />
+                <span>Lembur Hari Libur</span>
+              </label>
+            </div>
             <button
               v-if="baris.length > 0"
               type="button"
@@ -240,13 +247,13 @@
 
               <div class="jam-sebaris">
                 <div class="field" :class="{ 'is-error': cobaKirim && !b.jam_mulai }">
-                  <label class="wajib">Jam Mulai</label>
-                  <AppDateTimeInput v-model="b.jam_mulai" type="time" required />
+                  <label class="wajib">Jam Mulai Lembur</label>
+                  <AppDateTimeInput v-model="b.jam_mulai" type="time" only-half-hour required />
                   <div v-if="cobaKirim && !b.jam_mulai" class="field-error">Jam mulai wajib diisi.</div>
                 </div>
                 <div class="field" :class="{ 'is-error': (cobaKirim && !b.jam_akhir) || jamLebihAwal(b.jam_mulai, b.jam_akhir) }">
-                  <label class="wajib">Jam Selesai</label>
-                  <AppDateTimeInput v-model="b.jam_akhir" type="time" required />
+                  <label class="wajib">Jam Selesai Lembur</label>
+                  <AppDateTimeInput v-model="b.jam_akhir" type="time" only-half-hour required />
                   <div v-if="cobaKirim && !b.jam_akhir" class="field-error">Jam selesai wajib diisi.</div>
                   <div v-else-if="jamLebihAwal(b.jam_mulai, b.jam_akhir)" class="field-error">
                     Jam akhir lebih awal dari jam mulai.
@@ -265,10 +272,16 @@
                 />
               </div>
 
-              <label class="lembur-check">
-                <input v-model="b.panggilan" type="checkbox" />
-                <span>Panggilan</span>
-              </label>
+              <div class="lembur-check-row">
+                <label class="lembur-check">
+                  <input v-model="b.panggilan" type="checkbox" />
+                  <span>Panggilan</span>
+                </label>
+                <label class="lembur-check">
+                  <input v-model="b.hari_libur" type="checkbox" />
+                  <span>Lembur Hari Libur</span>
+                </label>
+              </div>
             </div>
           </TransitionGroup>
         </div>
@@ -335,7 +348,7 @@
               :class="{ 'is-error': (cobaKirim && !b.tanggal) || (!!b.tanggal && tanggalDuplikatSet.has(b.tanggal)) }"
               style="margin-bottom:8px"
             >
-              <label class="wajib">Tanggal</label>
+              <label class="wajib">Tanggal Lembur</label>
               <AppDateTimeInput v-model="b.tanggal" type="date" show-day required />
               <div v-if="cobaKirim && !b.tanggal" class="field-error">Tanggal wajib diisi.</div>
               <div v-else-if="b.tanggal && tanggalDuplikatSet.has(b.tanggal)" class="field-error">
@@ -345,13 +358,13 @@
 
             <div class="jam-sebaris">
               <div class="field" :class="{ 'is-error': cobaKirim && !b.jam_mulai }">
-                <label class="wajib">Jam Mulai</label>
-                <AppDateTimeInput v-model="b.jam_mulai" type="time" required />
+                <label class="wajib">Jam Mulai Lembur</label>
+                <AppDateTimeInput v-model="b.jam_mulai" type="time" only-half-hour required />
                 <div v-if="cobaKirim && !b.jam_mulai" class="field-error">Jam mulai wajib diisi.</div>
               </div>
               <div class="field" :class="{ 'is-error': (cobaKirim && !b.jam_akhir) || jamLebihAwal(b.jam_mulai, b.jam_akhir) }">
-                <label class="wajib">Jam Selesai</label>
-                <AppDateTimeInput v-model="b.jam_akhir" type="time" required />
+                <label class="wajib">Jam Selesai Lembur</label>
+                <AppDateTimeInput v-model="b.jam_akhir" type="time" only-half-hour required />
                 <div v-if="cobaKirim && !b.jam_akhir" class="field-error">Jam selesai wajib diisi.</div>
                 <div v-else-if="jamLebihAwal(b.jam_mulai, b.jam_akhir)" class="field-error">
                   Jam akhir lebih awal dari jam mulai.
@@ -370,10 +383,16 @@
               />
             </div>
 
-            <label class="lembur-check">
-              <input v-model="b.panggilan" type="checkbox" />
-              <span>Panggilan</span>
-            </label>
+            <div class="lembur-check-row">
+              <label class="lembur-check">
+                <input v-model="b.panggilan" type="checkbox" />
+                <span>Panggilan</span>
+              </label>
+              <label class="lembur-check">
+                <input v-model="b.hari_libur" type="checkbox" />
+                <span>Lembur Hari Libur</span>
+              </label>
+            </div>
           </div>
         </TransitionGroup>
 
@@ -401,6 +420,10 @@
       </div>
       <div v-else-if="infoAutoAcc && !modeEdit" class="notif notif-info" style="margin-bottom: 10px">
         {{ infoAutoAcc }}
+      </div>
+
+      <div v-if="galatBatasLembur" class="notif notif-peringatan" role="alert" style="margin-bottom: 10px">
+        <strong>Perhatian:</strong> {{ galatBatasLembur }}
       </div>
 
       <p v-if="pakaiWaSubmit && tujuanWa" class="wa-tujuan">
@@ -455,6 +478,42 @@
         </svg>
       </button>
     </Transition>
+
+    <Teleport to="body">
+      <div
+        v-if="popupAturanOpen"
+        class="aturan-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Aturan Pengajuan Lembur"
+        @click.self="tutupPopupAturan"
+      >
+        <div class="aturan-modal">
+          <div class="aturan-modal-head">
+            <div>
+              <h2 class="aturan-modal-title">Aturan Pengajuan Lembur</h2>
+              <p class="aturan-modal-sub">Panduan Pengajuan SPL · SIP</p>
+            </div>
+            <button type="button" class="aturan-close-btn" aria-label="Tutup aturan lembur" @click="tutupPopupAturan">
+              ✕
+            </button>
+          </div>
+          <div class="aturan-modal-body">
+            <section v-for="item in daftarAturanLembur" :key="item.judul" class="aturan-section">
+              <div class="aturan-section-head">
+                <strong>{{ item.judul }}</strong>
+              </div>
+              <ul class="aturan-list">
+                <li v-for="p in item.poin" :key="p">{{ p }}</li>
+              </ul>
+            </section>
+          </div>
+          <div class="aturan-modal-foot">
+            <button type="button" class="btn btn-primer" @click="tutupPopupAturan">Mengerti</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -464,11 +523,10 @@ import { useRoute, useRouter } from "vue-router";
 import api, { pesanError } from "@/api/axios";
 import { useAuthStore } from "@/stores/auth";
 import { useToast } from "@/composables/useToast";
+import { useActionModal } from "@/composables/useActionModal";
 import {
-  arahkanTabWhatsapp,
   buatUrlWhatsapp,
   labelTujuanWa,
-  siapkanTabWhatsapp,
 } from "@/composables/useWhatsapp";
 import Icon from "@/components/Icons.vue";
 import AppSelect from "@/components/AppSelect.vue";
@@ -477,11 +535,103 @@ import KaryawanPickerModal, { type KaryawanPickerItem } from "@/components/Karya
 import HasilPecahTiketCard, { type ItemHasilPecah } from "@/components/HasilPecahTiketCard.vue";
 import { formatDaftarTanggalISO, formatNama, formatTanggalDMY, tanggalHariIni } from "@/utils/periode";
 import { serpihanHapus } from "@/utils/serpihan";
+import {
+  daftarAturanLemburPopup,
+  isMarketingRetail,
+  validasiAturanLemburClient,
+} from "@/utils/aturanIzin";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const toast = useToast();
+const actionModal = useActionModal();
+const popupAturanOpen = ref(false);
+let punyaHistoryAturan = false;
+let prevBodyOverflow = "";
+let prevHtmlOverflow = "";
+let prevScrollOverflow = "";
+
+function kunciScrollBelakang(kunci: boolean) {
+  const scrollEl = document.querySelector<HTMLElement>(".content-scroll");
+  if (kunci) {
+    prevBodyOverflow = document.body.style.overflow;
+    prevHtmlOverflow = document.documentElement.style.overflow;
+    prevScrollOverflow = scrollEl?.style.overflow || "";
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    if (scrollEl) scrollEl.style.overflow = "hidden";
+  } else {
+    document.body.style.overflow = prevBodyOverflow;
+    document.documentElement.style.overflow = prevHtmlOverflow;
+    if (scrollEl) scrollEl.style.overflow = prevScrollOverflow;
+  }
+}
+
+function bukaPopupAturan() {
+  if (popupAturanOpen.value) return;
+  popupAturanOpen.value = true;
+  kunciScrollBelakang(true);
+  if (!punyaHistoryAturan) {
+    window.history.pushState(
+      { ...(window.history.state || {}), _aturanLemburModal: true },
+      "",
+      window.location.href
+    );
+    punyaHistoryAturan = true;
+  }
+}
+
+function tutupPopupAturan() {
+  if (!popupAturanOpen.value) return;
+  popupAturanOpen.value = false;
+  kunciScrollBelakang(false);
+  if (punyaHistoryAturan) {
+    punyaHistoryAturan = false;
+    window.history.back();
+  }
+}
+
+function onPopStateAturan() {
+  if (!popupAturanOpen.value) return;
+  punyaHistoryAturan = false;
+  popupAturanOpen.value = false;
+  kunciScrollBelakang(false);
+}
+
+function onKeydownAturan(e: KeyboardEvent) {
+  if (e.key === "Escape" && popupAturanOpen.value) tutupPopupAturan();
+}
+const daftarAturanLembur = daftarAturanLemburPopup();
+const daftarLibur = ref<string[]>([]);
+const waktuServer = reactive({ tanggal: tanggalHariIni(), menit: new Date().getHours() * 60 + new Date().getMinutes() });
+
+const isMktrUser = computed(() => isMarketingRetail(auth.profil?.departemen || ""));
+
+const galatBatasLembur = computed(() => {
+  const tgls = tipe.value === "kolektif"
+    ? [tanggalKolektif.value]
+    : baris.value.map((b) => b.tanggal);
+  return validasiAturanLemburClient({
+    tanggalList: tgls,
+    isMktr: isMktrUser.value,
+    hariIni: waktuServer.tanggal,
+    menitSekarang: waktuServer.menit,
+    libur: daftarLibur.value,
+  });
+});
+
+async function muatHariLibur() {
+  try {
+    const { data } = await api.get("/master/hari-libur");
+    const d = data?.data || {};
+    if (Array.isArray(d.libur)) daftarLibur.value = d.libur;
+    if (d.sekarang_tanggal) waktuServer.tanggal = String(d.sekarang_tanggal).slice(0, 10);
+    if (typeof d.sekarang_menit === "number") waktuServer.menit = d.sekarang_menit;
+  } catch {
+    /* abaikan */
+  }
+}
 const formEl = ref<HTMLFormElement | null>(null);
 const cobaKirim = ref(false);
 
@@ -495,6 +645,7 @@ interface Baris {
   jam_akhir: string;
   keterangan: string;
   panggilan: boolean;
+  hari_libur: boolean;
 }
 
 const tipe = ref<"mandiri" | "kolektif">("mandiri");
@@ -512,7 +663,7 @@ const filter = reactive({
   jabatan: "",
   bagian: "",
 });
-const bawaan = reactive({ jam_mulai: "", jam_akhir: "", keterangan: "", panggilan: false });
+const bawaan = reactive({ jam_mulai: "", jam_akhir: "", keterangan: "", panggilan: false, hari_libur: false });
 const jenisKerja = ref("");
 
 interface Opsi { kode: string; nama: string }
@@ -644,10 +795,15 @@ const tanggalDuplikatSet = computed(() => {
   return duplikat;
 });
 
+const memilihDiriSendiri = computed(() => {
+  const nikSaya = String(auth.profil?.nik || "").trim();
+  return tipe.value === "kolektif" && Boolean(nikSaya) && baris.value.some((b) => String(b.nik).trim() === nikSaya);
+});
+
 const formLengkap = computed(() => {
   if (baris.value.length === 0) return false;
   if (tipe.value === "kolektif") {
-    if (!tanggalKolektif.value || !filter.pabrik || !filter.departemen) return false;
+    if (!tanggalKolektif.value) return false;
     return baris.value.every(
       (b) => !!b.nik && !!b.jam_mulai && !!b.jam_akhir && !jamLebihAwal(b.jam_mulai, b.jam_akhir)
     );
@@ -736,11 +892,13 @@ function barisKosong(): Baris {
     jam_akhir: "",
     keterangan: "",
     panggilan: false,
+    hari_libur: false,
   };
 }
 
 function gantiTipe(t: "mandiri" | "kolektif") {
   if (modeEdit.value) return;
+  if (t === "kolektif" && !auth.bolehKolektif) return;
   tipe.value = t;
   cobaKirim.value = false;
   sukses.value = "";
@@ -785,6 +943,7 @@ const snapshotSaatIni = computed(() =>
       jam_akhir: b.jam_akhir,
       keterangan: b.keterangan,
       panggilan: b.panggilan,
+      hari_libur: b.hari_libur,
     })),
   })
 );
@@ -828,6 +987,7 @@ async function muatEdit() {
           jam_akhir: jamInput(r.jam_akhir),
           keterangan: r.keterangan || "",
           panggilan: !!r.panggilan,
+          hari_libur: !!r.hari_libur,
         });
       }
     }
@@ -956,6 +1116,7 @@ function terapkanDefaultKeSemua() {
     if (bawaan.jam_akhir) b.jam_akhir = bawaan.jam_akhir;
     if (bawaan.keterangan) b.keterangan = bawaan.keterangan;
     b.panggilan = bawaan.panggilan;
+    b.hari_libur = bawaan.hari_libur;
   }
   terapkanInfo.value = `Diterapkan ke ${baris.value.length} karyawan`;
   window.clearTimeout(terapkanTimer);
@@ -974,6 +1135,7 @@ function buatBarisKaryawan(k: { nik: string; nama: string }): Baris {
     jam_akhir: bawaan.jam_akhir,
     keterangan: bawaan.keterangan,
     panggilan: bawaan.panggilan,
+    hari_libur: bawaan.hari_libur,
   };
 }
 
@@ -996,21 +1158,18 @@ async function muatMaster() {
   if (d?.data?.data) daftarDepartemen.value = d.data.data;
 }
 
-/** Opsi Jabatan & Bagian mengikuti Pabrik + Departemen akun pengaju. */
+/** Opsi Jabatan & Bagian mengikuti daftar bawahan aktif pengaju. */
 async function muatBertingkat() {
-  if (tipe.value !== "kolektif" || !filter.pabrik) {
+  if (tipe.value !== "kolektif") {
     daftarJabatan.value = [];
     daftarBagian.value = [];
     return;
   }
-  const paramsJab: Record<string, string> = { pabrik: filter.pabrik };
-  if (filter.departemen) paramsJab.departemen = filter.departemen;
   const [j, b] = await Promise.all([
-    api.get("/master/jabatan", { params: paramsJab }),
+    api.get("/master/jabatan", { params: { cakupan: "bawahan" } }),
     api.get("/master/bagian", {
       params: {
-        pabrik: filter.pabrik,
-        departemen: filter.departemen,
+        cakupan: "bawahan",
         jabatan: filter.jabatan,
       },
     }),
@@ -1057,8 +1216,11 @@ async function kirim() {
     await arahkanKeErrorPertama();
     return;
   }
+  if (galatBatasLembur.value) {
+    toast.error(galatBatasLembur.value);
+    return;
+  }
 
-  const tabWa = pakaiWaSubmit.value ? siapkanTabWhatsapp() : null;
   memuat.value = true;
   gagal.value = false;
   sukses.value = "";
@@ -1073,6 +1235,7 @@ async function kirim() {
       jam_akhir: jamLengkap(b.jam_akhir),
       keterangan: b.keterangan,
       panggilan: b.panggilan ? 1 : 0,
+      hari_libur: b.hari_libur ? 1 : 0,
     }));
 
     const body: Record<string, unknown> = {
@@ -1101,7 +1264,6 @@ async function kirim() {
     tiketTerakhir.value = tiket;
 
     if (modeEdit.value) {
-      if (tabWa && !tabWa.closed) tabWa.close();
       toast.success(data.message || "Pengajuan lembur berhasil diperbarui.", 4500);
       router.push({ name: "tracking-detail", params: { jenis: "lembur", tiket: tiketEdit.value } });
       return;
@@ -1111,7 +1273,6 @@ async function kirim() {
     const rentangTgl = formatDaftarTanggalISO(semuaTgl);
     const tiketList = Array.isArray(data.data?.tiket_list) ? data.data.tiket_list : [];
     if (tiketList.length > 1) {
-      if (tabWa && !tabWa.closed) tabWa.close();
       hasilPecah.value = tiketList.map((t: any) => {
         const st = String(t.status || "menunggu_atasan");
         const p = t.penerima || null;
@@ -1134,6 +1295,8 @@ async function kirim() {
                 tanggal: rentangTgl,
                 rincian: rincianWa,
                 jumlahKaryawan: Number(t.jumlah_karyawan || 1),
+                panggilan: detail.some((d) => d.panggilan === 1),
+                hariLibur: detail.some((d) => d.hari_libur === 1),
               })
             : "";
         return {
@@ -1148,7 +1311,14 @@ async function kirim() {
           wa_url: url,
         };
       });
-      toast.success(data.message || `${tiketList.length} pengajuan lembur berhasil dibuat.`, 6500);
+      waUrl.value = "";
+      actionModal.tampilkan({
+        variant: "success",
+        judul: `${tiketList.length} Pengajuan Lembur Berhasil Dibuat`,
+        tiket: `${tiketList.length} tiket terpisah`,
+        pesan: "Pengajuan dipecah sesuai jalur atasan. Silakan bagikan ke WhatsApp masing-masing di daftar tiket.",
+        countdownDetik: 3,
+      });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
       const statusAwal = String(data.data?.status || "menunggu_atasan");
@@ -1156,7 +1326,6 @@ async function kirim() {
       const tanpaApprover = statusAwal === "menunggu_atasan" && !data.data?.approver_nik;
       const langsungHrd = statusAwal === "menunggu_hrd";
       if (tanpaApprover) {
-        if (tabWa && !tabWa.closed) tabWa.close();
         waUrl.value = "";
         const ketAtasan =
           data.data?.peringatan_atasan ||
@@ -1167,13 +1336,14 @@ async function kirim() {
           [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "lembur", tiket } } }]
         );
       } else if (langsungHrd) {
-        if (tabWa && !tabWa.closed) tabWa.close();
         waUrl.value = "";
-        toast.success(
-          data.message || `Pengajuan lembur ${tiket} berhasil dikirim dan langsung menunggu persetujuan HRD.`,
-          6000,
-          [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "lembur", tiket } } }]
-        );
+        actionModal.tampilkan({
+          variant: "success",
+          judul: "Pengajuan Lembur Berhasil Disimpan",
+          tiket,
+          pesan: "Pengajuan Anda telah tersimpan dan langsung menunggu persetujuan HRD.",
+          autoCloseMs: 2200,
+        });
       } else {
         const penerimaNama =
           penerima?.nama ||
@@ -1197,12 +1367,17 @@ async function kirim() {
             data.data?.jumlah_karyawan ||
               (tipe.value === "kolektif" ? new Set(detail.map((d) => d.nik)).size : 1)
           ),
+          panggilan: detail.some((d) => d.panggilan === 1),
+          hariLibur: detail.some((d) => d.hari_libur === 1),
         });
-        arahkanTabWhatsapp(tabWa, waUrl.value);
-        toast.success(data.message || "Pengajuan lembur berhasil dikirim.", 6000, [
-          { label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "lembur", tiket } } },
-          { label: "Buka WhatsApp", href: waUrl.value },
-        ]);
+        actionModal.tampilkan({
+          variant: "success",
+          judul: "Pengajuan Lembur Berhasil Disimpan",
+          tiket,
+          pesan: "Data pengajuan sudah tercatat dan siap diteruskan ke atasan.",
+          waUrl: waUrl.value,
+          countdownDetik: 3,
+        });
       }
     }
     tanggalKolektif.value = tanggalHariIni();
@@ -1214,6 +1389,7 @@ async function kirim() {
     bawaan.jam_akhir = "";
     bawaan.keterangan = "";
     bawaan.panggilan = false;
+    bawaan.hari_libur = false;
     cek.value = null;
     terapkanFilterKunci();
     daftarDepartemen.value = [];
@@ -1224,7 +1400,6 @@ async function kirim() {
       void muatBertingkat();
     }
   } catch (err) {
-    if (tabWa && !tabWa.closed) tabWa.close();
     waUrl.value = "";
     sukses.value = "";
     tiketTerakhir.value = "";
@@ -1237,11 +1412,13 @@ async function kirim() {
 }
 
 onMounted(async () => {
+  window.addEventListener("popstate", onPopStateAturan);
+  document.addEventListener("keydown", onKeydownAturan);
   window.addEventListener("scroll", perbaruiPosisiScroll, { passive: true });
   document.querySelector(".content-scroll")?.addEventListener("scroll", perbaruiPosisiScroll, { passive: true });
   perbaruiPosisiScroll();
   terapkanFilterKunci();
-  await Promise.all([muatMaster(), modeEdit.value ? muatEdit() : Promise.resolve()]);
+  await Promise.all([muatMaster(), muatHariLibur(), modeEdit.value ? muatEdit() : Promise.resolve()]);
   if (tipe.value === "kolektif") {
     try { await muatBertingkat(); } catch { /* abaikan */ }
   }
@@ -1252,12 +1429,124 @@ watch(tiketEdit, (v) => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener("popstate", onPopStateAturan);
+  document.removeEventListener("keydown", onKeydownAturan);
+  if (popupAturanOpen.value) kunciScrollBelakang(false);
   window.removeEventListener("scroll", perbaruiPosisiScroll);
   document.querySelector(".content-scroll")?.removeEventListener("scroll", perbaruiPosisiScroll);
 });
 </script>
 
 <style scoped>
+.lembur-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.btn-aturan-lembur {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+.btn-aturan-lembur:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand-primary);
+}
+.aturan-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+.aturan-modal {
+  width: 100%;
+  max-width: 440px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+.aturan-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border-default);
+}
+.aturan-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+.aturan-modal-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.aturan-close-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+.aturan-modal-body {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.aturan-section-head {
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+.aturan-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.aturan-modal-foot {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-default);
+}
 .lembur-bawaan {
   background: var(--bg-subtle);
   border: 1px dashed var(--border-strong);
@@ -1450,13 +1739,32 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+.lembur-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 2px;
+}
+
 .lembur-check {
   display: inline-flex !important;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
-  font-weight: 500 !important;
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.3;
+  color: var(--text-primary);
   margin: 0 !important;
+  cursor: pointer;
+  padding: 3px 2px;
+}
+
+.lembur-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--brand-primary);
   cursor: pointer;
 }
 

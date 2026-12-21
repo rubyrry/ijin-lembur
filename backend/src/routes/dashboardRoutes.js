@@ -83,4 +83,107 @@ r.get('/', async (req, res, next) => {
     }
 })
 
+function toIsoLokal(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function normJamScan(v) {
+    const s = String(v || '').trim().slice(0, 5)
+    return s && s !== '00:00' ? s : null
+}
+
+/**
+ * Riwayat scan absensi karyawan sendiri (default 7 hari terakhir).
+ * Membedakan data sudah diproses HRD (`tabsensi`), baru ditarik mesin (`tabsensi2`),
+ * dan yang belum terdeteksi / belum ditarik HRD.
+ */
+r.get('/absensi', async (req, res, next) => {
+    try {
+        const nik = req.user.nik
+        const hari = Math.min(30, Math.max(1, parseInt(req.query.hari, 10) || 7))
+
+        const [[kar]] = await pool.query(
+            'SELECT kar_kode_absensi FROM tkaryawan WHERE kar_Nik = ? LIMIT 1',
+            [nik]
+        )
+        const kodeAbsensi = String(kar?.kar_kode_absensi || '').trim()
+
+        const tanggalList = []
+        const sekarang = new Date()
+        for (let i = 0; i < hari; i += 1) {
+            const d = new Date(sekarang.getFullYear(), sekarang.getMonth(), sekarang.getDate() - i)
+            tanggalList.push(toIsoLokal(d))
+        }
+        const mulai = tanggalList[tanggalList.length - 1]
+        const sampai = tanggalList[0]
+
+        const finalMap = new Map()
+        if (kodeAbsensi) {
+            const [rowsFinal] = await pool.query(
+                `SELECT DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS tgl,
+                        TIME_FORMAT(a.scan1, '%H:%i') AS scan1,
+                        TIME_FORMAT(a.scan2, '%H:%i') AS scan2,
+                        CASE
+                          WHEN a.status = 2
+                            AND (SELECT COUNT(DISTINCT kj.karj_jd_id) FROM tkaryawanjadwal kj WHERE kj.karj_nik = ?) >= 2
+                            AND EXISTS (
+                              SELECT 1 FROM tlembur_hdr lh
+                              INNER JOIN tlembur_dtl ld ON ld.lemd_lem_nomor = lh.lem_nomor
+                              WHERE lh.lem_tanggal = a.tanggal
+                                AND ld.lemd_kar_nik = ?
+                                AND ld.lemd_jammulai < '12:00:00'
+                            )
+                          THEN 1
+                          ELSE a.status
+                        END AS status
+                 FROM tabsensi a
+                 WHERE a.nik = ? AND a.tanggal BETWEEN ? AND ?`,
+                [nik, nik, kodeAbsensi, mulai, sampai]
+            )
+            for (const row of rowsFinal) finalMap.set(row.tgl, row)
+        }
+
+        const items = tanggalList.map((tgl) => {
+            const fin = finalMap.get(tgl)
+            if (fin) {
+                const st = Number(fin.status)
+                const statusKode = st === 0 ? 'tidak_masuk' : st === 2 ? 'terlambat' : 'masuk'
+                const statusLabel = st === 0 ? 'Tidak Masuk' : st === 2 ? 'Terlambat' : 'Masuk'
+                return {
+                    tanggal: tgl,
+                    scan_masuk: normJamScan(fin.scan1),
+                    scan_keluar: normJamScan(fin.scan2),
+                    status: statusKode,
+                    status_label: statusLabel,
+                    tervalidasi: true,
+                    keterangan: null,
+                }
+            }
+
+            return {
+                tanggal: tgl,
+                scan_masuk: null,
+                scan_keluar: null,
+                status: 'belum_terdeteksi',
+                status_label: '',
+                tervalidasi: false,
+                keterangan: null,
+            }
+        })
+
+        success(
+            res,
+            {
+                kode_absensi: kodeAbsensi || null,
+                mulai,
+                sampai,
+                items,
+            },
+            'Riwayat scan absensi'
+        )
+    } catch (err) {
+        next(err)
+    }
+})
+
 export default r

@@ -13,15 +13,18 @@
 --   2. Kolom tambahan pada tabel HRIS:
 --      - tijin.no_tiket
 --      - tkaryawan.password_mobile, pwd_mobile_aktif, pwd_mobile_diubah_oleh/pada
---   3. Tabel pengajuan Izin & Lembur (+ kolom approver & lampiran BLOB many-to-many):
---      - tpengajuan_ijin (16 kolom), tpengajuan_ijin_dtl
+--      - tlembur_dtl.lemd_hari_libur
+--   3. Tabel pengajuan Izin & Lembur (+ kolom approver, sesi login & lampiran BLOB many-to-many):
+--      - tpengajuan_ijin (17 kolom), tpengajuan_ijin_dtl
 --      - tpengajuan_ijin_lampiran (7 kolom BLOB), tpengajuan_ijin_lampiran_link
---      - tpengajuan_lembur (14 kolom), tpengajuan_lembur_dtl
---   4. Tabel workflow & audit:
+--      - tpengajuan_lembur (15 kolom), tpengajuan_lembur_dtl
+--   4. Tabel workflow, audit & verifikasi login:
 --      - tpengajuan_approval, tpwd_mobile_log (penomoran IJN/LEM memakai GET_LOCK + SELECT MAX)
+--      - tlogin_verifikasi (foto wajah login BLOB & jejak retensi), tsetting_verifikasi (retensi default 7 hari), tpanduan_sip (video tutorial & user manual)
 --   5. Hak akses HRIS (tmenu & thakuser — khusus user HRD & super):
 --      - frmApprovalHrd (Approval Final HRD)
 --      - frmResetPwdMobile (Reset Password Mobile)
+--      - frmFotoLogin (SIP Login — YYY)
 --
 -- Catatan penting:
 --   - Idempoten (CREATE TABLE IF NOT EXISTS, ADD COLUMN IF NOT EXISTS,
@@ -165,6 +168,7 @@ CREATE TABLE IF NOT EXISTS `tlembur_dtl` (
   `lemd_jamakhir` time DEFAULT NULL,
   `lemd_keterangan` varchar(200) DEFAULT NULL,
   `lemd_panggilan` int(11) DEFAULT 0,
+  `lemd_hari_libur` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`lemd_lem_nomor`,`lemd_kar_nik`),
   KEY `lemd_kar_nik` (`lemd_kar_nik`),
   KEY `lemd_lem_nomor` (`lemd_lem_nomor`)
@@ -227,7 +231,16 @@ ALTER TABLE `tkaryawan`
     COMMENT 'NIK/user HRIS pengubah password terakhir (sistem saat seed)' AFTER `pwd_mobile_aktif`,
   ADD COLUMN IF NOT EXISTS `pwd_mobile_diubah_pada` datetime NULL DEFAULT NULL
     COMMENT 'Waktu ubah password mobile terakhir' AFTER `pwd_mobile_diubah_oleh`,
+  ADD COLUMN IF NOT EXISTS `reminder_email_jam` tinyint(4) NOT NULL DEFAULT 8
+    COMMENT 'Jam kirim email reminder WIB: 8=08.00, 9=09.00, 0=nonaktif' AFTER `kar_email`,
+  ADD COLUMN IF NOT EXISTS `reminder_email_terakhir` date NULL DEFAULT NULL
+    COMMENT 'Tanggal terakhir email reminder berhasil dikirim (anti kirim ganda)' AFTER `reminder_email_jam`,
   ADD KEY IF NOT EXISTS `idx_tkaryawan_pwd_mobile` (`pwd_mobile_aktif`);
+
+-- 2c. tlembur_dtl.lemd_hari_libur — penanda lembur hari libur.
+ALTER TABLE `tlembur_dtl`
+  ADD COLUMN IF NOT EXISTS `lemd_hari_libur` tinyint(1) NOT NULL DEFAULT 0
+    COMMENT '0 hari kerja, 1 lembur hari libur' AFTER `lemd_panggilan`;
 
 -- ---------------------------------------------------------------------------
 -- 3) TABEL APLIKASI — PENGAJUAN IZIN & LEMBUR
@@ -249,17 +262,23 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_ijin` (
                           COMMENT 'menunggu_atasan | menunggu_manager | menunggu_hrd | diterima | ditolak | dibatalkan | sebagian',
   `pj_approver_nik`       varchar(20)  NULL DEFAULT NULL COMMENT 'NIK atasan/manager aktif yang sedang menunggu memproses',
   `pj_approver_level`     tinyint(4)   NOT NULL DEFAULT 1 COMMENT 'Urutan tingkat atasan saat ini (1, 2, 3, ...)',
-  `pj_hrd_ubah_by`        varchar(30)  NULL DEFAULT NULL COMMENT 'User HRD terakhir yang memverifikasi/mengubah data',
   `pj_hrd_ubah_pada`      datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir HRD mengubah data pengajuan',
   `pj_hrd_ubah_ringkasan` varchar(255) NULL DEFAULT NULL COMMENT 'Ringkasan perubahan data oleh HRD (untuk notifikasi)',
   `pj_diedit_pada`        datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir pengaju mengedit pengajuan sebelum diproses atasan',
+  `pj_login_verifikasi_id` bigint(20)  NULL DEFAULT NULL COMMENT 'FK logis ke tlogin_verifikasi.lv_id sesi login pengaju',
   PRIMARY KEY (`pj_tiket`),
   KEY `idx_pj_pengaju` (`pj_pengaju_nik`),
   KEY `idx_pj_status` (`pj_status`),
   KEY `idx_pj_approver` (`pj_approver_nik`, `pj_status`),
-  KEY `idx_pj_tanggal` (`pj_ij_tanggal`)
+  KEY `idx_pj_tanggal` (`pj_ij_tanggal`),
+  KEY `idx_pj_lv` (`pj_login_verifikasi_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Header pengajuan izin - app-owned';
+
+ALTER TABLE `tpengajuan_ijin`
+  ADD COLUMN IF NOT EXISTS `pj_login_verifikasi_id` bigint(20) NULL DEFAULT NULL
+    COMMENT 'FK logis ke tlogin_verifikasi.lv_id sesi login pengaju' AFTER `pj_diedit_pada`,
+  ADD KEY IF NOT EXISTS `idx_pj_lv` (`pj_login_verifikasi_id`);
 
 -- 3b. Detail pengajuan izin (per NIK)
 CREATE TABLE IF NOT EXISTS `tpengajuan_ijin_dtl` (
@@ -308,17 +327,23 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_lembur` (
                           COMMENT 'menunggu_atasan | menunggu_manager | menunggu_hrd | diterima | ditolak | dibatalkan | sebagian',
   `pl_approver_nik`       varchar(20)  NULL DEFAULT NULL COMMENT 'NIK atasan/manager aktif yang sedang menunggu memproses',
   `pl_approver_level`     tinyint(4)   NOT NULL DEFAULT 1 COMMENT 'Urutan tingkat atasan saat ini (1, 2, 3, ...)',
-  `pl_hrd_ubah_by`        varchar(30)  NULL DEFAULT NULL COMMENT 'User HRD terakhir yang memverifikasi/mengubah data',
   `pl_hrd_ubah_pada`      datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir HRD mengubah data pengajuan',
   `pl_hrd_ubah_ringkasan` varchar(255) NULL DEFAULT NULL COMMENT 'Ringkasan perubahan data oleh HRD (untuk notifikasi)',
   `pl_diedit_pada`        datetime     NULL DEFAULT NULL COMMENT 'Waktu terakhir pengaju mengedit pengajuan sebelum diproses atasan',
+  `pl_login_verifikasi_id` bigint(20)  NULL DEFAULT NULL COMMENT 'FK logis ke tlogin_verifikasi.lv_id sesi login pengaju',
   PRIMARY KEY (`pl_tiket`),
   KEY `idx_pl_pengaju` (`pl_pengaju_nik`),
   KEY `idx_pl_status` (`pl_status`),
   KEY `idx_pl_approver` (`pl_approver_nik`, `pl_status`),
-  KEY `idx_pl_tanggal` (`pl_tanggal`)
+  KEY `idx_pl_tanggal` (`pl_tanggal`),
+  KEY `idx_pl_lv` (`pl_login_verifikasi_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Header pengajuan lembur - app-owned';
+
+ALTER TABLE `tpengajuan_lembur`
+  ADD COLUMN IF NOT EXISTS `pl_login_verifikasi_id` bigint(20) NULL DEFAULT NULL
+    COMMENT 'FK logis ke tlogin_verifikasi.lv_id sesi login pengaju' AFTER `pl_diedit_pada`,
+  ADD KEY IF NOT EXISTS `idx_pl_lv` (`pl_login_verifikasi_id`);
 
 -- 3e. Detail pengajuan lembur (per NIK per tanggal)
 CREATE TABLE IF NOT EXISTS `tpengajuan_lembur_dtl` (
@@ -329,6 +354,7 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_lembur_dtl` (
   `pl_jamakhir`   time         NOT NULL DEFAULT '00:00:00',
   `pl_keterangan` varchar(200) NOT NULL DEFAULT '',
   `pl_panggilan`  int(11)      NOT NULL DEFAULT 0 COMMENT '0 lembur biasa, 1 lembur panggilan',
+  `pl_hari_libur` tinyint(1)   NOT NULL DEFAULT 0 COMMENT '0 hari kerja, 1 lembur hari libur',
   `pl_lem_nomor`  varchar(20)  NULL DEFAULT NULL COMMENT 'Nomor SPL (LEM.YYYYMM.NNNN) setelah HRD acc final',
   PRIMARY KEY (`pl_tiket`, `pl_nik`, `pl_tanggal`),
   KEY `idx_pld_tiket` (`pl_tiket`),
@@ -336,6 +362,10 @@ CREATE TABLE IF NOT EXISTS `tpengajuan_lembur_dtl` (
   KEY `idx_pld_lem_nomor` (`pl_lem_nomor`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Detail pengajuan lembur per NIK/tanggal - app-owned';
+
+ALTER TABLE `tpengajuan_lembur_dtl`
+  ADD COLUMN IF NOT EXISTS `pl_hari_libur` tinyint(1) NOT NULL DEFAULT 0
+    COMMENT '0 hari kerja, 1 lembur hari libur' AFTER `pl_panggilan`;
 
 -- ---------------------------------------------------------------------------
 -- 4) TABEL PENDUKUNG WORKFLOW & AUDIT
@@ -372,9 +402,66 @@ CREATE TABLE IF NOT EXISTS `tpwd_mobile_log` (
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
   COMMENT='Riwayat perubahan/reset password mobile karyawan';
 
+-- 4c. Log verifikasi foto wajah saat login SIP (BLOB terpisah + audit hapus).
+CREATE TABLE IF NOT EXISTS `tlogin_verifikasi` (
+  `lv_id`                bigint(20)   NOT NULL AUTO_INCREMENT,
+  `lv_nik`               varchar(20)  NOT NULL COMMENT 'NIK karyawan yang login (tkaryawan.kar_Nik)',
+  `lv_waktu_login`       datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Waktu verifikasi sesi login',
+  `lv_status`            varchar(30)  NOT NULL DEFAULT 'ada_foto'
+                         COMMENT 'ada_foto | dilewati_tanpa_kamera | dilewati_izin_ditolak | dilewati_pengguna | foto_dihapus',
+  `lv_alasan_lewati`     varchar(200) NULL DEFAULT NULL COMMENT 'Keterangan bila capture kamera dilewati',
+  `lv_consent_pada`      datetime     NULL DEFAULT NULL COMMENT 'Waktu pengguna menyetujui pemberitahuan pengambilan foto',
+  `lv_foto_blob`         mediumblob   NULL DEFAULT NULL COMMENT 'Foto wajah terkompresi (NULL bila dilewati atau sudah dibersihkan)',
+  `lv_foto_mime`         varchar(50)  NULL DEFAULT NULL COMMENT 'image/jpeg, image/webp, image/png',
+  `lv_foto_ukuran`       int(11)      NULL DEFAULT NULL COMMENT 'Ukuran file foto dalam byte',
+  `lv_foto_dihapus_pada` datetime     NULL DEFAULT NULL COMMENT 'Waktu foto BLOB dihapus manual admin atau retensi otomatis',
+  `lv_foto_dihapus_oleh` varchar(30)  NULL DEFAULT NULL COMMENT 'User HRIS penghapus atau sistem_retensi',
+  `lv_user_agent`        varchar(255) NULL DEFAULT NULL COMMENT 'Ringkasan browser/perangkat saat login',
+  `lv_ip`                varchar(45)  NULL DEFAULT NULL COMMENT 'Alamat IP saat login',
+  PRIMARY KEY (`lv_id`),
+  KEY `idx_lv_nik_waktu` (`lv_nik`, `lv_waktu_login`),
+  KEY `idx_lv_waktu` (`lv_waktu_login`),
+  KEY `idx_lv_status` (`lv_status`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
+  COMMENT='Log verifikasi foto wajah saat login SIP (Sistem Izin Pegawai)';
+
+-- 4d. Pengaturan verifikasi & masa retensi foto login (default 7 hari).
+CREATE TABLE IF NOT EXISTS `tsetting_verifikasi` (
+  `sv_kunci`      varchar(50)  NOT NULL,
+  `sv_nilai`      varchar(255) NOT NULL,
+  `sv_updated_by` varchar(30)  NULL DEFAULT NULL,
+  `sv_updated_at` datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`sv_kunci`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
+  COMMENT='Pengaturan verifikasi & retensi foto login SIP (Sistem Izin Pegawai)';
+
+INSERT INTO `tsetting_verifikasi` (`sv_kunci`, `sv_nilai`, `sv_updated_by`)
+SELECT 'retensi_foto_login_hari', '7', 'sistem'
+WHERE NOT EXISTS (
+  SELECT 1 FROM `tsetting_verifikasi` WHERE `sv_kunci` = 'retensi_foto_login_hari'
+);
+
+-- 4e. Panduan & video tutorial SIP (tautan eksternal atau PDF BLOB, dikelola dari HRIS).
+CREATE TABLE IF NOT EXISTS `tpanduan_sip` (
+  `pd_kunci`       varchar(30)  NOT NULL COMMENT 'video_tutorial | user_manual',
+  `pd_judul`       varchar(100) NOT NULL DEFAULT '',
+  `pd_tipe`        varchar(10)  NOT NULL DEFAULT 'link' COMMENT 'link | pdf',
+  `pd_url`         varchar(500) NULL DEFAULT NULL COMMENT 'URL Google Drive / YouTube / tautan eksternal',
+  `pd_file_nama`   varchar(255) NULL DEFAULT NULL COMMENT 'Nama file PDF asli bila tipe = pdf',
+  `pd_file_mime`   varchar(100) NULL DEFAULT NULL COMMENT 'application/pdf',
+  `pd_file_ukuran` int(11)      NULL DEFAULT NULL COMMENT 'Ukuran file PDF dalam byte',
+  `pd_file_blob`   mediumblob   NULL DEFAULT NULL COMMENT 'Isi file PDF (maks 10MB)',
+  `pd_updated_by`  varchar(30)  NULL DEFAULT NULL,
+  `pd_updated_at`  datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`pd_kunci`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci
+  COMMENT='Video tutorial & user manual SIP (dikelola dari HRIS)';
+
 -- ---------------------------------------------------------------------------
--- 5) HAK AKSES HRIS — APPROVAL FINAL HRD & RESET PASSWORD MOBILE
---    Hanya user HRD dan super di tuser yang diberi grant (insert=N, edit=Y, delete=N).
+-- 5) HAK AKSES HRIS — APPROVAL FINAL HRD, RESET PASSWORD MOBILE & SIP LOGIN
+--    Hanya user HRD dan super di tuser:
+--    - frmApprovalHrd & frmResetPwdMobile: insert=N, edit=Y, delete=N
+--    - frmFotoLogin (SIP Login): insert=Y, edit=Y, delete=Y
 -- ---------------------------------------------------------------------------
 
 INSERT INTO `tmenu` (`men_id`, `men_nama`, `men_keterangan`, `men_modul`)
@@ -391,11 +478,28 @@ WHERE NOT EXISTS (
   SELECT 1 FROM `tmenu` WHERE `men_nama` = 'frmResetPwdMobile'
 );
 
+INSERT INTO `tmenu` (`men_id`, `men_nama`, `men_keterangan`, `men_modul`)
+SELECT COALESCE((SELECT MAX(`men_id`) FROM (SELECT `men_id` FROM `tmenu`) AS `m`), 0) + 1,
+       'frmFotoLogin', 'SIP Login', 1
+WHERE NOT EXISTS (
+  SELECT 1 FROM `tmenu` WHERE `men_nama` = 'frmFotoLogin'
+);
+
 INSERT INTO `thakuser` (`hak_user_kode`, `hak_men_id`, `hak_men_insert`, `hak_men_edit`, `hak_men_delete`)
 SELECT `u`.`kode`, `m`.`men_id`, 'N', 'Y', 'N'
 FROM `tmenu` `m`
 JOIN (SELECT 'HRD' AS `kode` UNION ALL SELECT 'super') `u`
 WHERE `m`.`men_nama` IN ('frmApprovalHrd', 'frmResetPwdMobile')
+  AND NOT EXISTS (
+    SELECT 1 FROM `thakuser` `h`
+    WHERE `h`.`hak_user_kode` = `u`.`kode` AND `h`.`hak_men_id` = `m`.`men_id`
+  );
+
+INSERT INTO `thakuser` (`hak_user_kode`, `hak_men_id`, `hak_men_insert`, `hak_men_edit`, `hak_men_delete`)
+SELECT `u`.`kode`, `m`.`men_id`, 'Y', 'Y', 'Y'
+FROM `tmenu` `m`
+JOIN (SELECT 'HRD' AS `kode` UNION ALL SELECT 'super') `u`
+WHERE `m`.`men_nama` = 'frmFotoLogin'
   AND NOT EXISTS (
     SELECT 1 FROM `thakuser` `h`
     WHERE `h`.`hak_user_kode` = `u`.`kode` AND `h`.`hak_men_id` = `m`.`men_id`

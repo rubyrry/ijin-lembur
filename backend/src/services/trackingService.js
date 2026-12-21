@@ -12,6 +12,7 @@ import {
     labelTahapDinamis,
     urutanTahap,
 } from '../helpers/rantaiAtasan.js'
+import { buatTokenTrackingIzin, verifikasiTokenTrackingIzin } from '../helpers/trackingToken.js'
 
 /**
  * Tracking / riwayat pengajuan untuk karyawan.
@@ -266,6 +267,7 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
                 jam_akhir: d.pl_jamakhir,
                 keterangan: d.pl_keterangan || '',
                 panggilan: Number(d.pl_panggilan) === 1,
+                hari_libur: Number(d.pl_hari_libur) === 1,
                 nomor_dokumen: d.pl_lem_nomor || null,
             })
         }
@@ -476,5 +478,115 @@ export async function detailTracking(conn, { nik, jenis, tiket }) {
         peringatan_atasan: rantaiInfo.terputusAlasan,
         /** Untuk UI: label dokumen yang diterbitkan HRD. */
         label_dokumen: cfg.nomorDok,
+        ...(key === 'ijin' ? { tracking_token: buatTokenTrackingIzin(nomorTiket) } : {}),
+    }
+}
+
+function toIsoLokal(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function tambahHariIso(iso, tambah) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''))
+    if (!m) return null
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + tambah)
+    return toIsoLokal(d)
+}
+
+function formatJamPublik(v) {
+    const s = String(v || '').trim().slice(0, 5)
+    return s && s !== '00:00' ? s : null
+}
+
+/**
+ * Tracking publik terbatas untuk pemindaian QR Satpam (tanpa login).
+ * Hanya mengembalikan informasi verifikasi gerbang; berlaku sampai H+1 tanggal akhir izin.
+ */
+export async function detailTrackingPublikIzin(conn, token) {
+    const tiket = verifikasiTokenTrackingIzin(token)
+    if (!tiket) throw gagal('Tautan tracking tidak valid', 404)
+
+    const [hRows] = await conn.query(
+        `SELECT h.pj_tiket, h.pj_status, h.pj_tipe, h.pj_pengaju_nik,
+                h.pj_tanggal_buat, h.pj_ij_tanggal, h.pj_ij_tanggal2, h.pj_jam, h.pj_jam2,
+                j.ji_keterangan AS jenis_nama
+         FROM tpengajuan_ijin h
+         LEFT JOIN tjenisijin j ON j.ji_id = h.pj_ji_id
+         WHERE h.pj_tiket = ?
+         LIMIT 1`,
+        [tiket]
+    )
+    const header = hRows[0]
+    if (!header) throw gagal('Data pengajuan izin tidak ditemukan', 404)
+
+    const [dtlRows] = await conn.query(
+        `SELECT d.pj_nik AS nik, d.pj_ij_nomor AS nomor_dokumen,
+                k.kar_nama AS nama, p.pab_nama AS pabrik_nama, k.kar_pab_kode AS pabrik,
+                dep.dep_nama AS departemen_nama, k.kar_dep_kode AS departemen
+         FROM tpengajuan_ijin_dtl d
+         LEFT JOIN tkaryawan k ON k.kar_Nik = d.pj_nik
+         LEFT JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode
+         LEFT JOIN tdepartemen dep ON dep.dep_kode = k.kar_dep_kode
+         WHERE d.pj_tiket = ?
+         ORDER BY d.pj_nik`,
+        [tiket]
+    )
+
+    const tanggalMulai = teksTanggal(header.pj_ij_tanggal)
+    const tanggalAkhir = teksTanggal(header.pj_ij_tanggal2) || tanggalMulai
+    const tanggalList = []
+
+    const berlakuSampai = tambahHariIso(tanggalAkhir, 1)
+    const hariIni = toIsoLokal(new Date())
+    if (berlakuSampai && hariIni > berlakuSampai) {
+        throw gagal('Tautan sudah kedaluwarsa / tidak berlaku', 410)
+    }
+
+    const karyawanMap = new Map()
+    const dokSet = new Set()
+    for (const r of dtlRows) {
+        const nik = String(r.nik || '').trim()
+        if (nik && !karyawanMap.has(nik)) {
+            karyawanMap.set(nik, {
+                nik,
+                nama: r.nama || nik,
+                pabrik: r.pabrik_nama || r.pabrik || '-',
+                departemen: r.departemen_nama || r.departemen || '-',
+            })
+        }
+        const dok = String(r.nomor_dokumen || '').trim()
+        if (dok) dokSet.add(dok)
+    }
+
+    const status = String(header.pj_status || '')
+    let statusLabel = STATUS_LABEL[status] || status
+    if (status === 'dibatalkan') {
+        const [batalRows] = await conn.query(
+            `SELECT pa_by AS oleh FROM tpengajuan_approval
+             WHERE pa_jenis = 'ijin' AND pa_tiket = ? AND pa_tahap = 'batal'
+             ORDER BY pa_id DESC LIMIT 1`,
+            [tiket]
+        )
+        const olehHrd =
+            batalRows[0]?.oleh && String(batalRows[0].oleh) !== String(header.pj_pengaju_nik || '')
+        statusLabel = olehHrd ? 'Dibatalkan oleh HRD' : 'Dibatalkan oleh Pengaju'
+    }
+
+    return {
+        tiket: header.pj_tiket,
+        nomor_dokumen: [...dokSet],
+        status,
+        status_label: statusLabel,
+        tipe: header.pj_tipe || 'mandiri',
+        jenis_izin: header.jenis_nama || 'Izin',
+        tanggal_mulai: tanggalMulai,
+        tanggal_akhir: tanggalAkhir,
+        tanggal_list: tanggalList,
+        jam_mulai: formatJamPublik(header.pj_jam),
+        jam_selesai: formatJamPublik(header.pj_jam2),
+        waktu_pengajuan: header.pj_tanggal_buat || null,
+        berlaku_sampai: berlakuSampai,
+        karyawan: [...karyawanMap.values()],
+        dicek_pada: new Date().toISOString(),
     }
 }

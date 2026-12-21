@@ -191,6 +191,11 @@
       <path d="M10 20.5V16H14V20.5" />
     </template>
 
+    <template v-else-if="name === 'camera'">
+      <path d="M4 8H7.5L9.2 5.5H14.8L16.5 8H20V19H4V8Z" fill="currentColor" fill-opacity="0.1" />
+      <circle cx="12" cy="13.25" r="3.25" />
+    </template>
+
     <template v-else-if="name === 'whatsapp'">
       <path
         fill="currentColor"

@@ -1,11 +1,14 @@
 import pool from '../config/database.js'
 import { success, error, paginated } from '../helpers/response.js'
 import { hariKerjaIjin, selisihHariTanpaLibur } from '../helpers/hariKerjaIjin.js'
+import { cekAturanIzinDb, cekAturanLemburDb } from '../helpers/aturanIzin.js'
 import { cekBentrokLembur } from '../helpers/lemburOverlap.js'
 import { JENIS } from '../helpers/approvalConfig.js'
 import {
     AUTO_ACC_PREFIX,
+    daftarBawahanRantai,
     isCatatanAutoAcc,
+    isJabatanManager,
     telusuriRantaiAtasan,
     telusuriRantaiTiket,
     rencanakanKelompokPengajuan,
@@ -148,7 +151,7 @@ async function nomorTiket(tanggal, prefix, conn = pool) {
 async function cekDuplikatIjin(nik, tanggal, tanggal2, conn = pool, kecualiTiket = null) {
     const tglAkhir = tanggal2 || tanggal
     const [terbit] = await conn.query(
-        `SELECT DATE_FORMAT(ij_tanggal, '%Y-%m-%d') AS tanggal, ij_nomor AS nomor
+        `SELECT DATE_FORMAT(ij_tanggal, '%d/%m/%Y') AS tanggal, ij_nomor AS nomor
          FROM tijin
          WHERE ij_nik = ? AND ij_tanggal BETWEEN ? AND ?
          ORDER BY ij_tanggal ASC
@@ -167,8 +170,8 @@ async function cekDuplikatIjin(nik, tanggal, tanggal2, conn = pool, kecualiTiket
     }
     const [aktif] = await conn.query(
         `SELECT h.pj_tiket AS tiket,
-                DATE_FORMAT(h.pj_ij_tanggal, '%Y-%m-%d') AS tanggal,
-                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%Y-%m-%d') AS tanggal2
+                DATE_FORMAT(h.pj_ij_tanggal, '%d/%m/%Y') AS tanggal,
+                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%d/%m/%Y') AS tanggal2
          FROM tpengajuan_ijin h
          INNER JOIN tpengajuan_ijin_dtl d ON d.pj_tiket = h.pj_tiket
          WHERE d.pj_nik = ?
@@ -289,6 +292,11 @@ function formatTanggal(tgl) {
  * Validasi jam lembur — pola `validasiJamLembur` HRIS: kosong dibiarkan
  * (default 00:00:00), selain itu wajib HH:mm:ss dengan rentang jam sah.
  */
+function menitLemburValid(jam) {
+    const m = /^\d{2}:(\d{2}):\d{2}$/.exec(String(jam || ''))
+    return Boolean(m && (m[1] === '00' || m[1] === '30'))
+}
+
 function validasiJamLembur(detail) {
     for (const [index, row] of detail.entries()) {
         for (const [key, label] of [['jam_mulai', 'Jam Mulai'], ['jam_akhir', 'Jam Akhir']]) {
@@ -322,7 +330,9 @@ async function validasiAbsensiLembur(conn, baris) {
             [d.tanggal, d.nik]
         )
         if (rows.length === 0) continue
-        const selisih = menit(d.jam_akhir) - menit(toTime(rows[0].scan2))
+        const scan2 = toTime(rows[0].scan2)
+        if (!scan2 || scan2 === '00:00:00') continue
+        const selisih = menit(d.jam_akhir) - menit(scan2)
         if (selisih > 30) {
             masalah.push(
                 `${formatTanggal(d.tanggal)}: ${rows[0].kar_nama || d.nik} kurang ${selisih} menit`
@@ -334,41 +344,49 @@ async function validasiAbsensiLembur(conn, baris) {
 
 
 /**
- * Validasi peserta pengajuan kolektif: wajib karyawan aktif, sepabrik, dan sedepartemen dengan pengaju.
+ * Validasi peserta pengajuan kolektif: wajib karyawan aktif yang merupakan
+ * bawahan pengaju (langsung maupun tidak langsung) atau diri sendiri.
  */
 async function validasiKaryawanKolektif(conn, pengajuNik, niks) {
-    const [pRows] = await conn.query(
-        'SELECT kar_pab_kode AS pabrik, kar_dep_kode AS departemen FROM tkaryawan WHERE kar_Nik = ? LIMIT 1',
-        [pengajuNik]
-    )
-    const pabPengaju = String(pRows[0]?.pabrik || '').trim()
-    const depPengaju = String(pRows[0]?.departemen || '').trim()
-    if (!pabPengaju || !depPengaju) {
+    const [[pRows], bawahan] = await Promise.all([
+        conn.query(
+            `SELECT k.kar_pab_kode AS pabrik, k.kar_dep_kode AS departemen,
+                    k.kar_jab_kode AS jab_kode, j.jab_nama AS jab_nama
+             FROM tkaryawan k
+             LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
+             WHERE k.kar_Nik = ? LIMIT 1`,
+            [pengajuNik]
+        ),
+        daftarBawahanRantai(conn, pengajuNik),
+    ])
+    const pengajuRow = pRows[0] || {}
+    const bolehKolektif = bawahan.length > 0 || isJabatanManager(pengajuRow)
+    if (!bolehKolektif) {
         return {
             ok: false,
-            status: 400,
-            pesan: 'Data pabrik atau departemen akun Anda belum lengkap untuk pengajuan kolektif',
+            status: 403,
+            pesan: 'Pengajuan kolektif hanya diperbolehkan untuk Atasan/Leader atau jabatan di atasnya.',
         }
     }
+
+    const pabPengaju = String(pengajuRow.pabrik || '').trim()
+    const depPengaju = String(pengajuRow.departemen || '').trim()
+    const bolehSet = new Set([String(pengajuNik).trim(), ...bawahan.map((n) => String(n).trim())])
 
     const unik = [...new Set(niks.map((n) => String(n || '').trim()).filter(Boolean))]
     for (const nik of unik) {
         const [k] = await conn.query(
-            `SELECT kar_Nik, kar_pab_kode AS pabrik, kar_dep_kode AS departemen
-             FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1 LIMIT 1`,
+            `SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1 LIMIT 1`,
             [nik]
         )
         if (k.length === 0) {
             return { ok: false, status: 400, pesan: `NIK ${nik} tidak ada atau tidak aktif` }
         }
-        if (
-            String(k[0].pabrik || '').trim() !== pabPengaju ||
-            String(k[0].departemen || '').trim() !== depPengaju
-        ) {
+        if (!bolehSet.has(nik)) {
             return {
                 ok: false,
                 status: 403,
-                pesan: `Pengajuan kolektif hanya boleh memilih karyawan sepabrik dan sedepartemen dengan Anda (${nik})`,
+                pesan: `Pengajuan kolektif hanya boleh memilih bawahan Anda atau diri sendiri (${nik})`,
             }
         }
     }
@@ -425,15 +443,18 @@ export const buatPengajuanIjin = async (req, res, next) => {
         if (new Set(niks).size !== niks.length) {
             return error(res, 'Ada NIK yang dimasukkan dua kali dalam daftar', 400)
         }
+        let depPengaju = ''
         if (tipe === 'kolektif') {
             const cekKol = await validasiKaryawanKolektif(conn, pengaju, niks)
             if (!cekKol.ok) return error(res, cekKol.pesan, cekKol.status)
+            depPengaju = cekKol.departemen
         } else {
             const [k] = await conn.query(
-                'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
+                'SELECT kar_Nik, kar_dep_kode AS departemen FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
                 [pengaju]
             )
             if (k.length === 0) return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
+            depPengaju = String(k[0].departemen || '').trim()
         }
 
         // Duplikat NIK+tanggal: minta konfirmasi (Lanjut) jika belum dikonfirmasi.
@@ -458,7 +479,20 @@ export const buatPengajuanIjin = async (req, res, next) => {
             return error(res, 'Format jam akhir tidak valid (HH:MM:SS)', 400)
         }
 
+        // Validasi aturan jam wajib, batas maks 2 jam, dan batas waktu pengajuan (Buku Saku).
+        const cekAturan = await cekAturanIzinDb(conn, {
+            jenisId,
+            tanggal,
+            tanggal2,
+            jam,
+            jam2,
+            departemen: depPengaju,
+        })
+        if (!cekAturan.ok) return error(res, cekAturan.pesan, 400)
+
         const kelompok = await rencanakanKelompokPengajuan(conn, pengaju, niks)
+        const loginVerifikasiId =
+            Number(req.user?.login_verifikasi_id) > 0 ? Number(req.user.login_verifikasi_id) : null
 
         const tiketList = await denganKunciTiket(conn, 'tiket_pengajuan_ijin', async () => {
             await conn.beginTransaction()
@@ -468,11 +502,12 @@ export const buatPengajuanIjin = async (req, res, next) => {
                 await conn.query(
                     `INSERT INTO tpengajuan_ijin
                         (pj_tiket, pj_tipe, pj_pengaju_nik, pj_ji_id, pj_ij_tanggal, pj_ij_tanggal2,
-                         pj_jam, pj_jam2, pj_alasan, pj_status, pj_approver_nik, pj_approver_level)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                         pj_jam, pj_jam2, pj_alasan, pj_status, pj_approver_nik, pj_approver_level,
+                         pj_login_verifikasi_id)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         tiket, tipe, pengaju, jenisId, tanggal, tanggal2, jam, jam2, alasan,
-                        grp.status, grp.approverNik, grp.approverLevel,
+                        grp.status, grp.approverNik, grp.approverLevel, loginVerifikasiId,
                     ]
                 )
                 for (const nik of grp.niks) {
@@ -582,6 +617,9 @@ export const buatPengajuanLembur = async (req, res, next) => {
             if (!jamValid(jamMulai) || !jamValid(jamAkhir)) {
                 return error(res, 'Format jam lembur tidak valid (HH:MM:SS)', 400)
             }
+            if (!menitLemburValid(jamMulai) || !menitLemburValid(jamAkhir)) {
+                return error(res, 'Menit jam lembur hanya boleh 00 atau 30', 400)
+            }
             if (jamAkhir < jamMulai) {
                 return error(res, `Jam akhir lebih awal dari jam mulai (${keterangan || nik})`, 400)
             }
@@ -597,10 +635,12 @@ export const buatPengajuanLembur = async (req, res, next) => {
                 jam_akhir: jamAkhir,
                 keterangan,
                 panggilan: parseInt(r?.panggilan ?? 0, 10) ? 1 : 0,
+                hari_libur: parseInt(r?.hari_libur ?? 0, 10) ? 1 : 0,
             })
         }
         if (detail.length === 0) return error(res, 'Minimal satu baris lembur harus diisi', 400)
 
+        let depPengaju = ''
         if (tipe === 'kolektif') {
             const cekKol = await validasiKaryawanKolektif(
                 conn,
@@ -616,13 +656,21 @@ export const buatPengajuanLembur = async (req, res, next) => {
                 )
             }
             pabrikKolektif = cekKol.pabrik
+            depPengaju = cekKol.departemen || ''
         } else {
             const [k] = await conn.query(
-                'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
+                'SELECT kar_Nik, kar_dep_kode FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
                 [pengaju]
             )
             if (k.length === 0) return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
+            depPengaju = String(k[0].kar_dep_kode || '')
         }
+
+        const cekBatasLembur = await cekAturanLemburDb(conn, {
+            tanggalList: detail.map((d) => d.tanggal),
+            departemen: depPengaju,
+        })
+        if (!cekBatasLembur.ok) return error(res, cekBatasLembur.pesan, 400)
 
         // Validasi absensi: jam akhir SPL maksimal 30 menit setelah scan keluar
         // (tabsensi.scan2). Baris tanpa record absensi dilewati — sama seperti
@@ -646,6 +694,9 @@ export const buatPengajuanLembur = async (req, res, next) => {
             detail.map((d) => d.nik)
         )
 
+        const loginVerifikasiId =
+            Number(req.user?.login_verifikasi_id) > 0 ? Number(req.user.login_verifikasi_id) : null
+
         const tiketList = await denganKunciTiket(conn, 'tiket_pengajuan_lembur', async () => {
             await conn.beginTransaction()
             const hasil = []
@@ -656,8 +707,8 @@ export const buatPengajuanLembur = async (req, res, next) => {
                 await conn.query(
                     `INSERT INTO tpengajuan_lembur
                         (pl_tiket, pl_tipe, pl_pengaju_nik, pl_tanggal, pl_pab_kode, pl_bagian, pl_jenis_kerja,
-                         pl_status, pl_approver_nik, pl_approver_level)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                         pl_status, pl_approver_nik, pl_approver_level, pl_login_verifikasi_id)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         tiket,
                         tipe,
@@ -669,14 +720,15 @@ export const buatPengajuanLembur = async (req, res, next) => {
                         grp.status,
                         grp.approverNik,
                         grp.approverLevel,
+                        loginVerifikasiId,
                     ]
                 )
                 for (const d of subDetail) {
                     await conn.query(
                         `INSERT INTO tpengajuan_lembur_dtl
-                            (pl_tiket, pl_nik, pl_tanggal, pl_jammulai, pl_jamakhir, pl_keterangan, pl_panggilan)
-                         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                        [tiket, d.nik, d.tanggal, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
+                            (pl_tiket, pl_nik, pl_tanggal, pl_jammulai, pl_jamakhir, pl_keterangan, pl_panggilan, pl_hari_libur)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [tiket, d.nik, d.tanggal, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan, d.hari_libur]
                     )
                 }
                 for (const auto of grp.autoAccList) {
@@ -1244,21 +1296,24 @@ export const editPengajuanIjin = async (req, res, next) => {
             await conn.rollback()
             return error(res, 'Ada NIK yang dimasukkan dua kali dalam daftar', 400)
         }
+        let depPengaju = ''
         if (tipe === 'kolektif') {
             const cekKol = await validasiKaryawanKolektif(conn, pengaju, niks)
             if (!cekKol.ok) {
                 await conn.rollback()
                 return error(res, cekKol.pesan, cekKol.status)
             }
+            depPengaju = cekKol.departemen
         } else {
             const [k] = await conn.query(
-                'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
+                'SELECT kar_Nik, kar_dep_kode AS departemen FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
                 [pengaju]
             )
             if (k.length === 0) {
                 await conn.rollback()
                 return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
             }
+            depPengaju = String(k[0].departemen || '').trim()
         }
 
         if (!b.konfirmasi_duplikat) {
@@ -1288,6 +1343,19 @@ export const editPengajuanIjin = async (req, res, next) => {
         if (PAKAI_JAM2.includes(jenisId) && !jamValid(jam2)) {
             await conn.rollback()
             return error(res, 'Format jam akhir tidak valid (HH:MM:SS)', 400)
+        }
+
+        const cekAturan = await cekAturanIzinDb(conn, {
+            jenisId,
+            tanggal,
+            tanggal2,
+            jam,
+            jam2,
+            departemen: depPengaju,
+        })
+        if (!cekAturan.ok) {
+            await conn.rollback()
+            return error(res, cekAturan.pesan, 400)
         }
 
         const kelompok = await rencanakanKelompokPengajuan(conn, pengaju, niks)
@@ -1433,6 +1501,10 @@ export const editPengajuanLembur = async (req, res, next) => {
                 await conn.rollback()
                 return error(res, 'Format jam lembur tidak valid (HH:MM:SS)', 400)
             }
+            if (!menitLemburValid(jamMulai) || !menitLemburValid(jamAkhir)) {
+                await conn.rollback()
+                return error(res, 'Menit jam lembur hanya boleh 00 atau 30', 400)
+            }
             if (jamAkhir < jamMulai) {
                 await conn.rollback()
                 return error(
@@ -1454,9 +1526,11 @@ export const editPengajuanLembur = async (req, res, next) => {
                 jam_akhir: jamAkhir,
                 keterangan,
                 panggilan: parseInt(r?.panggilan ?? 0, 10) ? 1 : 0,
+                hari_libur: parseInt(r?.hari_libur ?? 0, 10) ? 1 : 0,
             })
         }
 
+        let depPengajuEdit = ''
         if (tipe === 'kolektif') {
             const cekKol = await validasiKaryawanKolektif(
                 conn,
@@ -1476,15 +1550,26 @@ export const editPengajuanLembur = async (req, res, next) => {
                 )
             }
             pabrik = cekKol.pabrik
+            depPengajuEdit = cekKol.departemen || ''
         } else {
             const [k] = await conn.query(
-                'SELECT kar_Nik FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
+                'SELECT kar_Nik, kar_dep_kode FROM tkaryawan WHERE kar_Nik = ? AND kar_status_aktif = 1',
                 [pengaju]
             )
             if (k.length === 0) {
                 await conn.rollback()
                 return error(res, `NIK ${pengaju} tidak ada atau tidak aktif`, 400)
             }
+            depPengajuEdit = String(k[0].kar_dep_kode || '')
+        }
+
+        const cekBatasLemburEdit = await cekAturanLemburDb(conn, {
+            tanggalList: detail.map((d) => d.tanggal),
+            departemen: depPengajuEdit,
+        })
+        if (!cekBatasLemburEdit.ok) {
+            await conn.rollback()
+            return error(res, cekBatasLemburEdit.pesan, 400)
         }
 
         if (!b.lewati_validasi) {
@@ -1548,9 +1633,9 @@ export const editPengajuanLembur = async (req, res, next) => {
         for (const d of detail) {
             await conn.query(
                 `INSERT INTO tpengajuan_lembur_dtl
-                    (pl_tiket, pl_nik, pl_tanggal, pl_jammulai, pl_jamakhir, pl_keterangan, pl_panggilan)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                [tiket, d.nik, d.tanggal, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
+                    (pl_tiket, pl_nik, pl_tanggal, pl_jammulai, pl_jamakhir, pl_keterangan, pl_panggilan, pl_hari_libur)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [tiket, d.nik, d.tanggal, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan, d.hari_libur]
             )
         }
         await conn.query(

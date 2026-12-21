@@ -1,10 +1,18 @@
 <template>
   <div>
-    <h1 class="judul-halaman">Ajukan Izin</h1>
-    <p class="sub-halaman">Lengkapi informasi pengajuan.</p>
+    <div class="izin-head-row">
+      <div>
+        <h1 class="judul-halaman">Ajukan Izin</h1>
+        <p class="sub-halaman">Lengkapi informasi pengajuan.</p>
+      </div>
+      <button type="button" class="btn-aturan-izin" @click="bukaPopupAturan">
+        <Icon name="info" size="sm" />
+        <span>Aturan Izin</span>
+      </button>
+    </div>
 
-    <!-- Toggle Mandiri / Kolektif -->
-    <div class="tab-bar is-sliding" :class="{ 'is-second': tipe === 'kolektif' }">
+    <!-- Toggle Mandiri / Kolektif (khusus Atasan/Leader ke atas) -->
+    <div v-if="auth.bolehKolektif" class="tab-bar is-sliding" :class="{ 'is-second': tipe === 'kolektif' }">
       <span class="tab-slider" aria-hidden="true" />
       <button
         type="button"
@@ -62,16 +70,21 @@
           :options="opsiJenis"
         />
         <div v-if="cobaKirim && galatField.jenis" class="field-error">{{ galatField.jenis }}</div>
-        <div v-if="spesifikasi" class="bantuan">{{ spesifikasi.catatan_jam }}</div>
+        <div v-if="ringkasanJenisAktif" class="aturan-hint">
+          <span>{{ ringkasanJenisAktif }}</span>{{ " " }}<button type="button" class="aturan-hint-link" @click="bukaPopupAturan">Lihat aturan lengkap</button>
+        </div>
+        <div v-else-if="spesifikasi" class="bantuan">{{ spesifikasi.catatan_jam }}</div>
       </div>
 
       <!-- Tanggal: mandiri = rentang, kolektif = satu tanggal -->
       <template v-if="tipe === 'mandiri'">
         <div class="baris-form">
-          <div class="field" :class="{ 'is-error': cobaKirim && !!galatField.tanggal }">
+          <div class="field" :class="{ 'is-error': Boolean(galatBatasTanggal || (cobaKirim && galatField.tanggal)) }">
             <label class="wajib">Tanggal Mulai</label>
             <AppDateTimeInput v-model="form.tanggal" type="date" show-day required />
-            <div v-if="cobaKirim && galatField.tanggal" class="field-error">{{ galatField.tanggal }}</div>
+            <div v-if="galatBatasTanggal || (cobaKirim && galatField.tanggal)" class="field-error">
+              {{ galatBatasTanggal || galatField.tanggal }}
+            </div>
           </div>
           <div class="field" :class="{ 'is-error': !!galatField.tanggal2 }">
             <label>Tanggal Selesai</label>
@@ -82,10 +95,12 @@
         </div>
       </template>
       <template v-else>
-        <div class="field" :class="{ 'is-error': cobaKirim && !!galatField.tanggal }">
+        <div class="field" :class="{ 'is-error': Boolean(galatBatasTanggal || (cobaKirim && galatField.tanggal)) }">
           <label class="wajib">Tanggal Izin</label>
           <AppDateTimeInput v-model="form.tanggal" type="date" show-day required />
-          <div v-if="cobaKirim && galatField.tanggal" class="field-error">{{ galatField.tanggal }}</div>
+          <div v-if="galatBatasTanggal || (cobaKirim && galatField.tanggal)" class="field-error">
+            {{ galatBatasTanggal || galatField.tanggal }}
+          </div>
           <div class="bantuan">Satu tanggal untuk seluruh karyawan yang dipilih.</div>
         </div>
       </template>
@@ -96,26 +111,33 @@
         :class="spesifikasi.pakai_jam2 ? 'jam-sebaris' : ''"
         style="margin-bottom: 12px"
       >
-        <div class="field">
-          <label>Jam Mulai</label>
+        <div class="field" :class="{ 'is-error': cobaKirim && !!galatField.jam }">
+          <label :class="{ wajib: jamWajib }">{{ form.jenis_id === 1 ? "Jam Izin Terlambat" : "Jam Mulai Izin" }}</label>
           <AppDateTimeInput v-model="form.jam" type="time" />
+          <div v-if="cobaKirim && galatField.jam" class="field-error">{{ galatField.jam }}</div>
         </div>
         <div
           v-if="spesifikasi.pakai_jam2"
           class="field"
-          :class="{ 'is-error': Boolean(form.jam && form.jam2 && form.jam2 < form.jam) }"
+          :class="{ 'is-error': Boolean(lebih2JamMeninggalkan || galatBatasJam2 || (form.jam && form.jam2 && form.jam2 <= form.jam) || (cobaKirim && galatField.jam2)) }"
         >
-          <label>Jam Selesai</label>
+          <label :class="{ wajib: jam2Wajib }">Jam Selesai Izin</label>
           <AppDateTimeInput v-model="form.jam2" type="time" />
-          <div v-if="form.jam && form.jam2 && form.jam2 < form.jam" class="field-error">
-            Jam akhir lebih awal dari jam mulai.
+          <div v-if="lebih2JamMeninggalkan" class="field-error field-error-aksi">
+            <span>{{ galatField.jam2 }}</span>
+            <button type="button" class="btn-pindah-jenis" @click="gantiKeSetengahHari">
+              Ganti ke 1/2 Hari
+            </button>
+          </div>
+          <div v-else-if="galatBatasJam2 || (form.jam && form.jam2 && form.jam2 <= form.jam) || (cobaKirim && galatField.jam2)" class="field-error">
+            {{ galatBatasJam2 || galatField.jam2 }}
           </div>
         </div>
       </div>
 
       <!-- Kolektif: filter + pilih karyawan -->
       <template v-if="tipe === 'kolektif'">
-        <div class="cakupan-terkunci" :class="{ 'is-error': cobaKirim && !!galatField.pabrik }">
+        <div class="cakupan-terkunci">
           <span class="cakupan-terkunci-ikon" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
@@ -123,12 +145,8 @@
             </svg>
           </span>
           <div class="cakupan-terkunci-teks">
-            <div class="cakupan-terkunci-nilai">
-              {{ opsiPabrik.find((o) => o.value === filter.pabrik)?.label || filter.pabrik || "Pabrik belum diatur" }}
-              · {{ opsiDepartemen.find((o) => o.value === filter.departemen)?.label || filter.departemen || "Departemen belum diatur" }}
-            </div>
-            <div class="cakupan-terkunci-ket">Hanya dapat mengajukan untuk karyawan sepabrik &amp; sedepartemen dengan Anda</div>
-            <div v-if="cobaKirim && galatField.pabrik" class="field-error" style="margin-top: 4px">{{ galatField.pabrik }}</div>
+            <div class="cakupan-terkunci-nilai">Bawahan Anda (termasuk diri sendiri)</div>
+            <div class="cakupan-terkunci-ket">Hanya dapat memilih bawahan aktif di bawah Anda atau diri sendiri</div>
           </div>
         </div>
 
@@ -155,19 +173,18 @@
         <div class="field" :class="{ 'is-error': cobaKirim && !!galatField.karyawan }">
           <label class="wajib">Pilih Karyawan</label>
           <KaryawanPickerModal
-            :pabrik="filter.pabrik"
-            :pabrik-label="labelPabrik"
-            :departemen="filter.departemen"
-            :departemen-label="labelDepartemen"
+            cakupan="bawahan"
             :jabatan="filter.jabatan"
             :jabatan-label="labelJabatan"
             :bagian="filter.bagian"
             :selected-items="dipilih"
-            :disabled="!filter.pabrik || !filter.departemen"
             @confirm="terapkanPilihanKaryawan"
           />
           <div class="bantuan">
-            Klik untuk memilih karyawan sepabrik &amp; sedepartemen (dapat disaring lagi menurut jabatan/bagian).
+            Klik untuk memilih bawahan Anda atau diri sendiri (dapat disaring menurut jabatan/bagian).
+          </div>
+          <div v-if="memilihDiriSendiri" class="notif notif-peringatan" style="margin-top: 8px; margin-bottom: 0">
+            <strong>Perhatian:</strong> Anda ikut memilih <strong>diri sendiri</strong> dalam pengajuan kolektif ini. Pastikan memang ingin mengajukan untuk diri sendiri bersama bawahan.
           </div>
           <div v-if="cobaKirim && galatField.karyawan" class="field-error">{{ galatField.karyawan }}</div>
         </div>
@@ -226,47 +243,110 @@
 
       <!-- Lampiran: opsional, bisa lebih dari 1 foto (maks 5) dengan kompresi otomatis -->
       <div class="field">
-        <label>Lampiran Foto (opsional, maks {{ MAKS_LAMPIRAN }} foto)</label>
-        <div class="baris-aksi" style="align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="lampiran-head">
+          <label>Lampiran Foto <span class="lampiran-opsional">(opsional)</span></label>
+          <div class="lampiran-head-kanan">
+            <span class="lampiran-kuota" :class="{ penuh: lampiranList.length >= MAKS_LAMPIRAN }">
+              {{ lampiranList.length }}/{{ MAKS_LAMPIRAN }}
+            </span>
+            <button
+              v-if="lampiranList.length > 0"
+              class="btn-hapus-semua lampiran-hapus-mini"
+              type="button"
+              @click="hapusLampiran($event)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 6h18" />
+                <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              </svg>
+              <span>Hapus semua</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="lampiran-picker">
           <button
-            class="btn-tambah"
+            class="lampiran-aksi"
             type="button"
             :disabled="mengunggahLampiran || lampiranList.length >= MAKS_LAMPIRAN"
-            @click="pilihLampiran"
+            @click="bukaPilihanLampiran"
           >
-            <Icon name="plus" size="sm" />
-            {{
-              mengunggahLampiran
-                ? "Mengompres & mengunggah..."
-                : lampiranList.length > 0
-                  ? `Tambah foto (${lampiranList.length}/${MAKS_LAMPIRAN})`
-                  : "Tambah foto lampiran (opsional)"
-            }}
-          </button>
-          <button
-            v-if="lampiranList.length > 0"
-            class="btn-hapus-semua"
-            type="button"
-            @click="hapusLampiran($event)"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 6h18" />
-              <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-              <line x1="10" y1="11" x2="10" y2="17" />
-              <line x1="14" y1="11" x2="14" y2="17" />
-            </svg>
-            <span>Hapus semua</span>
+            <span class="lampiran-aksi-ikon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3" ry="3" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <polyline points="21 15 16 10 5 21" />
+              </svg>
+            </span>
+            <strong>Unggah Foto / Pilih File</strong>
           </button>
         </div>
+
+        <div v-if="mengunggahLampiran" class="lampiran-status" role="status">
+          Mengompres &amp; mengunggah foto...
+        </div>
+        <input
+          ref="cameraInput"
+          type="file"
+          accept="image/*"
+          capture="environment"
+          @change="handleFile"
+          style="display:none"
+        />
         <input
           ref="fileInput"
           type="file"
           multiple
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/*"
           @change="handleFile"
           style="display:none"
         />
+
+        <!-- Popup 2 pilihan sumber foto khusus perangkat HP -->
+        <Teleport to="body">
+          <Transition name="sumber-foto">
+            <div
+              v-if="popupSumberFoto"
+              class="sumber-foto-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Pilih sumber foto"
+              @click.self="popupSumberFoto = false"
+            >
+              <div class="sumber-foto-sheet">
+                <div class="sumber-foto-head">
+                  <strong>Pilih Sumber Foto</strong>
+                  <button
+                    type="button"
+                    class="sumber-foto-close"
+                    aria-label="Tutup"
+                    @click="popupSumberFoto = false"
+                  >
+                    &times;
+                  </button>
+                </div>
+                <div class="sumber-foto-grid">
+                  <button type="button" class="sumber-foto-opsi" @click="pilihDariKamera">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                      <circle cx="12" cy="13" r="4" />
+                    </svg>
+                    <span>Kamera</span>
+                  </button>
+                  <button type="button" class="sumber-foto-opsi" @click="pilihDariGaleri">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="3" ry="3" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <polyline points="21 15 16 10 5 21" />
+                    </svg>
+                    <span>Galeri</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Transition>
+        </Teleport>
         <TransitionGroup v-if="lampiranList.length > 0" name="list-item" tag="div" class="lampiran-grid">
           <div v-for="l in lampiranList" :key="l.id" class="lampiran-thumb">
             <img v-if="l.previewUrl" :src="l.previewUrl" :alt="l.nama" />
@@ -290,6 +370,7 @@
         </TransitionGroup>
         <div class="bantuan">
           Format JPG/PNG/WEBP, maks 5 MB/foto.
+          <span class="lampiran-syarat"><b>Sakit</b> wajib surat keterangan dokter · <b>Lelayu</b> wajib surat keterangan/foto bukti.</span>
         </div>
       </div>
 
@@ -347,6 +428,49 @@
       @confirm="lanjutDuplikat"
       @cancel="batalDuplikat"
     />
+
+    <!-- Popup Aturan Izin (Buku Saku Karyawan) -->
+    <Teleport to="body">
+      <div
+        v-if="popupAturanOpen"
+        class="aturan-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="judul-popup-aturan"
+        @click.self="tutupPopupAturan"
+      >
+        <div class="aturan-modal">
+          <div class="aturan-modal-head">
+            <div>
+              <h2 id="judul-popup-aturan" class="aturan-modal-title">Aturan Pengajuan Izin</h2>
+              <p class="aturan-modal-sub">Panduan Pengajuan Izin · SIP</p>
+            </div>
+            <button
+              type="button"
+              class="aturan-close-btn"
+              aria-label="Tutup aturan izin"
+              @click="tutupPopupAturan"
+            >
+              ✕
+            </button>
+          </div>
+          <div class="aturan-modal-body">
+            <section v-for="item in daftarAturan" :key="item.judul" class="aturan-section">
+              <div class="aturan-section-head">
+                <strong>{{ item.judul }}</strong>
+                <span v-if="item.pasal" class="aturan-pasal-chip">{{ item.pasal }}</span>
+              </div>
+              <ul class="aturan-list">
+                <li v-for="p in item.poin" :key="p">{{ p }}</li>
+              </ul>
+            </section>
+          </div>
+          <div class="aturan-modal-foot">
+            <button type="button" class="btn btn-primer" @click="tutupPopupAturan">Mengerti</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -356,13 +480,22 @@ import { useRoute, useRouter } from "vue-router";
 import api, { pesanError } from "@/api/axios";
 import { useAuthStore } from "@/stores/auth";
 import { useToast } from "@/composables/useToast";
+import { useActionModal } from "@/composables/useActionModal";
 import {
-  arahkanTabWhatsapp,
   buatUrlWhatsapp,
   labelTujuanWa,
 } from "@/composables/useWhatsapp";
 import { formatNama, tanggalHariIni } from "@/utils/periode";
 import { serpihanHapus } from "@/utils/serpihan";
+import {
+  NO_REF_BUKU_SAKU,
+  MAKS_MENIT_MENINGGALKAN,
+  keMenitJam,
+  isMarketingRetail,
+  ringkasanAturanJenis,
+  daftarAturanPopup,
+  cekBatasWaktuIzinClient,
+} from "@/utils/aturanIzin";
 import AppSelect from "@/components/AppSelect.vue";
 import AppDateTimeInput from "@/components/AppDateTimeInput.vue";
 import KaryawanPickerModal, { type KaryawanPickerItem } from "@/components/KaryawanPickerModal.vue";
@@ -374,15 +507,81 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const toast = useToast();
+const actionModal = useActionModal();
 
 const fileInput = ref<HTMLInputElement | null>(null);
+const cameraInput = ref<HTMLInputElement | null>(null);
+const popupSumberFoto = ref(false);
 const formEl = ref<HTMLFormElement | null>(null);
 const cobaKirim = ref(false);
+const popupAturanOpen = ref(false);
+let punyaHistoryAturan = false;
+let prevBodyOverflow = "";
+let prevHtmlOverflow = "";
+let prevScrollOverflow = "";
+
+function kunciScrollBelakang(kunci: boolean) {
+  const scrollEl = document.querySelector<HTMLElement>(".content-scroll");
+  if (kunci) {
+    prevBodyOverflow = document.body.style.overflow;
+    prevHtmlOverflow = document.documentElement.style.overflow;
+    prevScrollOverflow = scrollEl?.style.overflow || "";
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    if (scrollEl) scrollEl.style.overflow = "hidden";
+  } else {
+    document.body.style.overflow = prevBodyOverflow;
+    document.documentElement.style.overflow = prevHtmlOverflow;
+    if (scrollEl) scrollEl.style.overflow = prevScrollOverflow;
+  }
+}
+
+function bukaPopupAturan() {
+  if (popupAturanOpen.value) return;
+  popupAturanOpen.value = true;
+  kunciScrollBelakang(true);
+  if (!punyaHistoryAturan) {
+    window.history.pushState(
+      { ...(window.history.state || {}), _aturanIzinModal: true },
+      "",
+      window.location.href
+    );
+    punyaHistoryAturan = true;
+  }
+}
+
+function tutupPopupAturan() {
+  if (!popupAturanOpen.value) return;
+  popupAturanOpen.value = false;
+  kunciScrollBelakang(false);
+  if (punyaHistoryAturan) {
+    punyaHistoryAturan = false;
+    window.history.back();
+  }
+}
+
+function onPopStateAturan() {
+  if (!popupAturanOpen.value) return;
+  punyaHistoryAturan = false;
+  popupAturanOpen.value = false;
+  kunciScrollBelakang(false);
+}
+
+function onKeydownAturan(e: KeyboardEvent) {
+  if (e.key === "Escape" && popupAturanOpen.value) tutupPopupAturan();
+}
 
 interface JenisIzin {
   id: number;
   nama: string;
-  form: { catatan_jam: string; pakai_jam: boolean; pakai_jam2: boolean };
+  form: {
+    catatan_jam: string;
+    pakai_jam: boolean;
+    pakai_jam2: boolean;
+    jam_wajib?: boolean;
+    jam2_wajib?: boolean;
+    maks_menit?: number | null;
+  };
 }
 
 interface Opsi {
@@ -398,6 +597,31 @@ interface Karyawan {
 }
 
 const daftarJenis = ref<JenisIzin[]>([]);
+const daftarLibur = ref<string[]>([]);
+const hariIniServer = ref(tanggalHariIni());
+const selisihMenitServer = ref(0);
+const tickWaktu = ref(Date.now());
+let timerWaktu: number | undefined;
+
+const menitSekarangLive = computed(() => {
+  const d = new Date(tickWaktu.value + selisihMenitServer.value * 60000);
+  return d.getHours() * 60 + d.getMinutes();
+});
+
+async function muatHariLibur() {
+  try {
+    const { data } = await api.get("/master/hari-libur");
+    const d = data.data || {};
+    if (d.hari_ini) hariIniServer.value = String(d.hari_ini).slice(0, 10);
+    if (typeof d.menit_sekarang === "number") {
+      const lokal = new Date();
+      selisihMenitServer.value = d.menit_sekarang - (lokal.getHours() * 60 + lokal.getMinutes());
+    }
+    if (Array.isArray(d.libur)) daftarLibur.value = d.libur;
+  } catch {
+    /* fallback ke jam perangkat & skip Minggu */
+  }
+}
 const daftarPabrik = ref<Opsi[]>([]);
 const daftarDepartemen = ref<Opsi[]>([]);
 const daftarJabatan = ref<Opsi[]>([]);
@@ -540,28 +764,83 @@ const infoAutoAcc = computed(() => {
 });
 
 const spesifikasi = computed(() => daftarJenis.value.find((j) => j.id === form.jenis_id)?.form);
+const isMktr = computed(() => isMarketingRetail(auth.profil?.departemen));
+const daftarAturan = computed(() => daftarAturanPopup(isMktr.value));
+const ringkasanJenisAktif = computed(() => ringkasanAturanJenis(form.jenis_id, isMktr.value));
+const jamWajib = computed(() => Boolean(spesifikasi.value?.jam_wajib ?? [1, 2, 4].includes(form.jenis_id)));
+const jam2Wajib = computed(() => Boolean(spesifikasi.value?.jam2_wajib ?? [2, 4].includes(form.jenis_id)));
+const lebih2JamMeninggalkan = computed(() => {
+  if (form.jenis_id !== 4) return false;
+  const m1 = keMenitJam(form.jam);
+  const m2 = keMenitJam(form.jam2);
+  return m1 !== null && m2 !== null && m2 - m1 > MAKS_MENIT_MENINGGALKAN;
+});
 
-const galatField = computed(() => ({
-  jenis: !form.jenis_id ? "Jenis izin wajib dipilih." : "",
-  tanggal: !form.tanggal ? "Tanggal wajib diisi." : "",
-  tanggal2:
-    tipe.value === "mandiri" && form.tanggal && form.tanggal2 && form.tanggal2 < form.tanggal
-      ? "Tanggal selesai lebih awal dari tanggal mulai."
-      : "",
-  jam2:
-    spesifikasi.value?.pakai_jam2 && form.jam && form.jam2 && form.jam2 < form.jam
-      ? "Jam akhir lebih awal dari jam mulai."
-      : "",
-  pabrik:
-    tipe.value === "kolektif" && (!filter.pabrik || !filter.departemen)
-      ? "Data pabrik/departemen akun Anda belum lengkap."
-      : "",
-  karyawan:
-    tipe.value === "kolektif" && dipilih.value.length === 0
-      ? "Minimal satu karyawan wajib dipilih."
-      : "",
-  alasan: !form.alasan.trim() ? "Alasan wajib diisi." : "",
-}));
+const galatBatasWaktuObj = computed(() =>
+  cekBatasWaktuIzinClient({
+    jenisId: form.jenis_id,
+    tanggal: form.tanggal,
+    tanggal2: tipe.value === "kolektif" ? form.tanggal : form.tanggal2 || form.tanggal,
+    jam2: form.jam2,
+    isMktr: isMktr.value,
+    hariIni: hariIniServer.value,
+    menitSekarang: menitSekarangLive.value,
+    libur: daftarLibur.value,
+  })
+);
+const galatBatasTanggal = computed(() =>
+  galatBatasWaktuObj.value?.field === "tanggal" ? galatBatasWaktuObj.value.pesan : ""
+);
+const galatBatasJam2 = computed(() =>
+  galatBatasWaktuObj.value?.field === "jam2" ? galatBatasWaktuObj.value.pesan : ""
+);
+
+function gantiKeSetengahHari() {
+  form.jenis_id = 2;
+  toast.info("Jenis izin diubah ke 1/2 Hari.");
+}
+
+const memilihDiriSendiri = computed(() => {
+  const nikSaya = String(auth.profil?.nik || "").trim();
+  return Boolean(nikSaya) && dipilih.value.some((k) => String(k.nik).trim() === nikSaya);
+});
+
+const galatField = computed(() => {
+  const m1 = keMenitJam(form.jam);
+  const m2 = keMenitJam(form.jam2);
+  let galatJam = "";
+  if (spesifikasi.value?.pakai_jam && jamWajib.value && m1 === null) {
+    galatJam = form.jenis_id === 1 ? "Jam izin terlambat wajib diisi." : "Jam mulai izin wajib diisi.";
+  }
+  let galatJam2 = "";
+  if (spesifikasi.value?.pakai_jam2) {
+    if (jam2Wajib.value && m2 === null) {
+      galatJam2 = "Jam selesai izin wajib diisi.";
+    } else if (m1 !== null && m2 !== null && m2 <= m1) {
+      galatJam2 = "Jam selesai izin harus lebih besar dari jam mulai izin.";
+    } else if (lebih2JamMeninggalkan.value) {
+      galatJam2 = `Izin Meninggalkan Pekerjaan maksimal 2 jam (Buku Saku Karyawan No. ${NO_REF_BUKU_SAKU} Bagian A.2.b.2.a–b). Untuk durasi >2 jam, gunakan 1/2 Hari.`;
+    } else if (galatBatasJam2.value) {
+      galatJam2 = galatBatasJam2.value;
+    }
+  }
+  return {
+    jenis: !form.jenis_id ? "Jenis izin wajib dipilih." : "",
+    tanggal: !form.tanggal ? "Tanggal wajib diisi." : galatBatasTanggal.value,
+    tanggal2:
+      tipe.value === "mandiri" && form.tanggal && form.tanggal2 && form.tanggal2 < form.tanggal
+        ? "Tanggal selesai lebih awal dari tanggal mulai."
+        : "",
+    jam: galatJam,
+    jam2: galatJam2,
+    pabrik: "",
+    karyawan:
+      tipe.value === "kolektif" && dipilih.value.length === 0
+        ? "Minimal satu karyawan wajib dipilih."
+        : "",
+    alasan: !form.alasan.trim() ? "Alasan wajib diisi." : "",
+  };
+});
 
 const formLengkap = computed(() => Object.values(galatField.value).every((msg) => !msg));
 
@@ -635,6 +914,7 @@ function hapusLampiran(ev?: Event) {
 
 function gantiTipe(t: "mandiri" | "kolektif") {
   if (modeEdit.value || tipe.value === t) return;
+  if (t === "kolektif" && !auth.bolehKolektif) return;
   tipe.value = t;
   cobaKirim.value = false;
   sukses.value = "";
@@ -678,19 +958,11 @@ async function muatMaster() {
 }
 
 async function muatBertingkat() {
-  if (!filter.pabrik) {
-    daftarJabatan.value = [];
-    daftarBagian.value = [];
-    return;
-  }
-  const paramsJab: Record<string, string> = { pabrik: filter.pabrik };
-  if (filter.departemen) paramsJab.departemen = filter.departemen;
   const [j, b] = await Promise.all([
-    api.get("/master/jabatan", { params: paramsJab }),
+    api.get("/master/jabatan", { params: { cakupan: "bawahan" } }),
     api.get("/master/bagian", {
       params: {
-        pabrik: filter.pabrik,
-        departemen: filter.departemen,
+        cakupan: "bawahan",
         jabatan: filter.jabatan,
       },
     }),
@@ -724,9 +996,29 @@ function hapusSemua(ev?: Event) {
   dipilih.value = [];
 }
 
-async function pilihLampiran() {
-  if (!fileInput.value) return;
-  fileInput.value.click();
+function isPerangkatMobile(): boolean {
+  if (typeof window === "undefined") return false;
+  const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+  const coarse = window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
+  return uaMobile || coarse;
+}
+
+function bukaPilihanLampiran() {
+  if (isPerangkatMobile()) {
+    popupSumberFoto.value = true;
+    return;
+  }
+  fileInput.value?.click();
+}
+
+function pilihDariKamera() {
+  popupSumberFoto.value = false;
+  cameraInput.value?.click();
+}
+
+function pilihDariGaleri() {
+  popupSumberFoto.value = false;
+  fileInput.value?.click();
 }
 
 function deteksiMagicGambar(bytes: Uint8Array): { mime: string; validMagic: boolean; isHeic: boolean } {
@@ -1131,8 +1423,6 @@ async function kirim(konfirmasiDuplikat: unknown = false) {
   const pakaiKonfirmasi = konfirmasiDuplikat === true;
   if (!formLengkap.value) {
     cobaKirim.value = true;
-    const pesanJamTgl = galatField.value.jam2 || galatField.value.tanggal2;
-    if (pesanJamTgl) toast.error(pesanJamTgl);
     await arahkanKeErrorPertama();
     return;
   }
@@ -1220,7 +1510,14 @@ async function kirim(konfirmasiDuplikat: unknown = false) {
           wa_url: url,
         };
       });
-      toast.success(data.message || `${tiketList.length} pengajuan izin berhasil dibuat.`, 6500);
+      waUrl.value = "";
+      actionModal.tampilkan({
+        variant: "success",
+        judul: `${tiketList.length} Pengajuan Izin Berhasil Dibuat`,
+        tiket: `${tiketList.length} tiket terpisah`,
+        pesan: "Pengajuan dipecah sesuai jalur atasan. Silakan bagikan ke WhatsApp masing-masing di daftar tiket.",
+        countdownDetik: 3,
+      });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
       const statusAwal = String(data.data?.status || "menunggu_atasan");
@@ -1239,11 +1536,13 @@ async function kirim(konfirmasiDuplikat: unknown = false) {
         );
       } else if (langsungHrd) {
         waUrl.value = "";
-        toast.success(
-          data.message || `Pengajuan izin ${tiket} berhasil dikirim dan langsung menunggu persetujuan HRD.`,
-          6000,
-          [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } }]
-        );
+        actionModal.tampilkan({
+          variant: "success",
+          judul: "Pengajuan Izin Berhasil Disimpan",
+          tiket,
+          pesan: "Pengajuan Anda telah tersimpan dan langsung menunggu persetujuan HRD.",
+          autoCloseMs: 2200,
+        });
       } else {
         const penerimaNama =
           penerima?.nama ||
@@ -1267,11 +1566,14 @@ async function kirim(konfirmasiDuplikat: unknown = false) {
           jumlahKaryawan: Number(data.data?.jumlah_karyawan || (tipe.value === "kolektif" ? dipilih.value.length : 1)),
           adaLampiran,
         });
-        arahkanTabWhatsapp(null, waUrl.value);
-        toast.success(data.message || "Pengajuan izin berhasil dikirim.", 6000, [
-          { label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } },
-          { label: "Buka WhatsApp", href: waUrl.value },
-        ]);
+        actionModal.tampilkan({
+          variant: "success",
+          judul: "Pengajuan Izin Berhasil Disimpan",
+          tiket,
+          pesan: "Data pengajuan sudah tercatat dan siap diteruskan ke atasan.",
+          waUrl: waUrl.value,
+          countdownDetik: 3,
+        });
       }
     }
     form.jenis_id = 0;
@@ -1318,8 +1620,13 @@ function batalDuplikat() {
 }
 
 onMounted(async () => {
+  window.addEventListener("popstate", onPopStateAturan);
+  document.addEventListener("keydown", onKeydownAturan);
+  timerWaktu = window.setInterval(() => {
+    tickWaktu.value = Date.now();
+  }, 30000);
   terapkanFilterKunci();
-  await Promise.all([muatJenis(), muatMaster(), modeEdit.value ? muatEdit() : Promise.resolve()]);
+  await Promise.all([muatJenis(), muatHariLibur(), muatMaster(), modeEdit.value ? muatEdit() : Promise.resolve()]);
   if (tipe.value === "kolektif") {
     try { await muatBertingkat(); } catch { /* abaikan */ }
   }
@@ -1330,11 +1637,202 @@ watch(tiketEdit, (v) => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener("popstate", onPopStateAturan);
+  document.removeEventListener("keydown", onKeydownAturan);
+  if (popupAturanOpen.value) kunciScrollBelakang(false);
+  if (timerWaktu) window.clearInterval(timerWaktu);
   hapusLampiran();
 });
 </script>
 
 <style scoped>
+.lampiran-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.lampiran-head label {
+  margin-bottom: 0;
+}
+.lampiran-opsional {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.lampiran-head-kanan {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.lampiran-kuota {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+}
+.lampiran-kuota.penuh {
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+  border-color: rgba(22, 78, 135, 0.24);
+}
+.lampiran-hapus-mini {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+.lampiran-picker {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.sumber-foto-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+}
+.sumber-foto-sheet {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+  border-radius: 16px;
+  padding: 16px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25);
+  will-change: transform, opacity;
+}
+.sumber-foto-enter-active,
+.sumber-foto-leave-active {
+  transition: opacity 200ms ease;
+}
+.sumber-foto-enter-active .sumber-foto-sheet,
+.sumber-foto-leave-active .sumber-foto-sheet {
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+.sumber-foto-enter-from,
+.sumber-foto-leave-to {
+  opacity: 0;
+}
+.sumber-foto-enter-from .sumber-foto-sheet,
+.sumber-foto-leave-to .sumber-foto-sheet {
+  transform: translateY(32px) scale(0.98);
+  opacity: 0;
+}
+.sumber-foto-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 15px;
+}
+.sumber-foto-close {
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  font-size: 22px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.sumber-foto-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.sumber-foto-opsi {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default, #cbd5e1);
+  background: var(--bg-subtle, #f8fafc);
+  color: var(--brand-primary, #144c8a);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sumber-foto-opsi:active {
+  transform: scale(0.97);
+}
+.lampiran-aksi {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 120ms ease;
+}
+.lampiran-aksi-kamera {
+  border-style: solid;
+  border-color: rgba(22, 78, 135, 0.28);
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+}
+.lampiran-aksi-ikon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--brand-soft-text);
+  border: 1px solid var(--border-default);
+}
+.lampiran-aksi-kamera .lampiran-aksi-ikon {
+  background: var(--brand-primary);
+  color: #fff;
+  border-color: transparent;
+}
+.lampiran-aksi:hover:not(:disabled) {
+  border-color: var(--brand-primary);
+  box-shadow: 0 4px 12px -6px rgba(15, 44, 82, 0.28);
+  transform: translateY(-1px);
+}
+.lampiran-aksi:active:not(:disabled) {
+  transform: scale(0.98);
+  box-shadow: none;
+}
+.lampiran-aksi:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+.lampiran-status {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-soft-text);
+}
+.lampiran-syarat {
+  display: block;
+  margin-top: 3px;
+}
+.lampiran-syarat b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
 .lampiran-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
@@ -1395,5 +1893,179 @@ onUnmounted(() => {
 }
 .lampiran-thumb-hapus:active {
   transform: scale(0.92);
+}
+.izin-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.btn-aturan-izin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--brand-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+.btn-aturan-izin:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand-primary);
+}
+.aturan-hint {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.aturan-hint-link {
+  display: inline;
+  margin-left: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--brand-primary);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.field-error-aksi {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.btn-pindah-jenis {
+  border: 1px solid var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.btn-pindah-jenis:hover {
+  background: var(--brand-primary);
+  color: #ffffff;
+}
+.aturan-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+.aturan-modal {
+  width: 100%;
+  max-width: 540px;
+  max-height: min(84dvh, 660px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.aturan-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border-default);
+}
+.aturan-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+.aturan-modal-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.aturan-close-btn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+.aturan-close-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+.aturan-modal-body {
+  padding: 14px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.aturan-section {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+}
+.aturan-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.aturan-pasal-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-soft-text);
+  white-space: nowrap;
+}
+.aturan-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.aturan-list li + li {
+  margin-top: 3px;
+}
+.aturan-modal-foot {
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-default);
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

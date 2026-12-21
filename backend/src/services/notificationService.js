@@ -268,7 +268,7 @@ async function itemUbahHrd(conn, { nik, cfg, isMgrUser }) {
         ;[rows] = await conn.query(
             `SELECT h.\`${cfg.tiket}\` AS tiket,
                     h.\`${cfg.pengaju}\` AS pengaju_nik,
-                    h.\`${cfg.hrdUbahBy}\` AS oleh,
+                    'HRD' AS oleh,
                     DATE_FORMAT(h.\`${cfg.hrdUbahPada}\`, '%Y-%m-%d %H:%i:%s') AS pada,
                     h.\`${cfg.hrdUbahRingkasan}\` AS ringkasan,
                     k.kar_nama AS pengaju_nama,

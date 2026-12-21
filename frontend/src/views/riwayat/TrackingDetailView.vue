@@ -190,6 +190,87 @@
           </button>
         </div>
       </div>
+      <!-- QR Tracking Publik (Satpam) untuk semua pengajuan izin -->
+      <div v-if="data.jenis === 'ijin' && qrDataUrl" class="kartu qr-card">
+        <div class="qr-card-body">
+          <button
+            type="button"
+            class="qr-thumb-btn"
+            aria-label="Perbesar QR Tracking Satpam"
+            @click="bukaQrModal"
+          >
+            <img :src="qrDataUrl" :alt="`QR Tracking ${data.tiket}`" class="qr-thumb-img" />
+          </button>
+          <div class="qr-card-copy">
+            <div class="qr-card-title">QR Tracking Satpam</div>
+            <p class="qr-card-desc">
+              Tunjukkan QR ini ke Satpam untuk dipindai lewat kamera HP. Status selalu mengikuti proses terbaru.
+            </p>
+            <div class="qr-card-actions">
+              <button type="button" class="qr-act-btn qr-act-primary" @click="bukaQrModal">
+                Perbesar QR
+              </button>
+              <button type="button" class="qr-act-btn" :class="{ 'is-copied': qrTersalin }" @click="salinLinkQr">
+                <svg
+                  v-if="qrTersalin"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <svg
+                  v-else
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>{{ qrTersalin ? "Tersalin" : "Salin Link" }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal QR Besar -->
+      <Teleport to="body">
+        <div
+          v-if="qrModalBuka && qrDataUrl"
+          class="qr-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="QR Tracking Satpam"
+          @click.self="tutupQrModal"
+        >
+          <div class="qr-modal-card">
+            <div class="qr-modal-title">QR Tracking Izin</div>
+            <div class="qr-modal-tiket tabular-nums">{{ data.tiket }}</div>
+            <div class="qr-modal-frame">
+              <img :src="qrDataUrl" :alt="`QR Tracking ${data.tiket}`" class="qr-modal-img" />
+            </div>
+            <p class="qr-modal-hint">
+              Arahkan kamera ke QR ini untuk melihat status izin.
+            </p>
+            <button type="button" class="btn" @click="tutupQrModal">Tutup</button>
+          </div>
+        </div>
+      </Teleport>
+
       <!-- Tahapan & riwayat persetujuan -->
       <div class="judul-bagian">Tahapan Persetujuan</div>
       <div class="timeline">
@@ -243,6 +324,12 @@
                     <span class="riwayat-lbl">Alasan</span>
                     <span class="riwayat-val">{{ sub.grid.alasan }}</span>
                   </template>
+                  <template v-if="sub.grid.alasan && dasarAturanTolak">
+                    <span class="riwayat-lbl">Dasar Aturan</span>
+                    <span class="riwayat-val">
+                      <strong>{{ dasarAturanTolak.pasal }}</strong> — {{ dasarAturanTolak.ringkasan }}
+                    </span>
+                  </template>
                   <template v-if="sub.grid.catatan">
                     <span class="riwayat-lbl">Catatan</span>
                     <span class="riwayat-val">{{ sub.grid.catatan }}</span>
@@ -269,6 +356,12 @@
               <template v-if="item.grid.alasan">
                 <span class="riwayat-lbl">Alasan</span>
                 <span class="riwayat-val">{{ item.grid.alasan }}</span>
+              </template>
+              <template v-if="item.grid.alasan && dasarAturanTolak">
+                <span class="riwayat-lbl">Dasar Aturan</span>
+                <span class="riwayat-val">
+                  <strong>{{ dasarAturanTolak.pasal }}</strong> — {{ dasarAturanTolak.ringkasan }}
+                </span>
               </template>
               <template v-if="item.grid.catatan">
                 <span class="riwayat-lbl">Catatan</span>
@@ -298,12 +391,19 @@
           <span>
             {{ formatTanggalDMY(r.tanggal) }}<template v-if="formatRentangJam(r.jam_mulai, r.jam_akhir)"> · {{ formatRentangJam(r.jam_mulai, r.jam_akhir) }}</template>
           </span>
-          <span
-            v-if="jenis === 'lembur'"
-            class="badge badge-rincian"
-            :class="r.panggilan ? 'badge-menunggu' : 'badge-netral'"
-          >
-            {{ r.panggilan ? "Panggilan" : "Biasa" }}
+          <span v-if="jenis === 'lembur'" class="badge-group">
+            <span
+              class="badge badge-rincian"
+              :class="r.panggilan ? 'badge-menunggu' : 'badge-netral'"
+            >
+              {{ r.panggilan ? "Panggilan" : "Biasa" }}
+            </span>
+            <span
+              v-if="r.hari_libur"
+              class="badge badge-rincian badge-info"
+            >
+              Lembur Hari Libur
+            </span>
           </span>
           <span v-if="r.keterangan">· {{ r.keterangan }}</span>
         </div>
@@ -384,8 +484,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import QRCode from "qrcode";
 import api, { pesanError } from "@/api/axios";
 import StatusBadge from "@/components/StatusBadge.vue";
 import { useAuthStore } from "@/stores/auth";
@@ -398,15 +499,131 @@ import {
   formatRentangHariDMY,
   formatTanggalDMY,
 } from "@/utils/periode";
+import { dasarAturanPenolakan } from "@/utils/aturanIzin";
+import { useToast } from "@/composables/useToast";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const toast = useToast();
 
 const jenis = computed(() => String(route.params.jenis || ""));
 const tiket = computed(() => String(route.params.tiket || ""));
+const dasarAturanTolak = computed(() =>
+  jenis.value === "ijin" ? dasarAturanPenolakan(data.value?.pj_ji_id, data.value?.jenis_ijin) : null
+);
 
 const data = ref<any>(null);
+const qrDataUrl = ref("");
+const qrModalBuka = ref(false);
+let punyaHistoryQr = false;
+
+function bukaQrModal() {
+  if (qrModalBuka.value) return;
+  qrModalBuka.value = true;
+  if (!punyaHistoryQr) {
+    window.history.pushState(
+      { ...(window.history.state || {}), _qrTrackingModal: true },
+      "",
+      window.location.href
+    );
+    punyaHistoryQr = true;
+  }
+}
+
+function tutupQrModal() {
+  if (!qrModalBuka.value) return;
+  qrModalBuka.value = false;
+  if (punyaHistoryQr) {
+    punyaHistoryQr = false;
+    window.history.back();
+  }
+}
+
+function onPopStateQr() {
+  if (!qrModalBuka.value) return;
+  punyaHistoryQr = false;
+  qrModalBuka.value = false;
+}
+
+function onKeydownQr(e: KeyboardEvent) {
+  if (e.key === "Escape" && qrModalBuka.value) tutupQrModal();
+}
+const qrTersalin = ref(false);
+let qrSalinTimer: number | undefined;
+
+const qrTrackingUrl = computed(() => {
+  const token = String(data.value?.tracking_token || "").trim();
+  if (!token || data.value?.jenis !== "ijin") return "";
+  return `${window.location.origin}/cek/izin/${encodeURIComponent(token)}`;
+});
+
+watch(
+  qrTrackingUrl,
+  async (url) => {
+    if (!url) {
+      qrDataUrl.value = "";
+      return;
+    }
+    try {
+      qrDataUrl.value = await QRCode.toDataURL(url, {
+        width: 300,
+        margin: 2,
+        color: { dark: "#0f172a", light: "#ffffff" },
+      });
+    } catch {
+      qrDataUrl.value = "";
+    }
+  },
+  { immediate: true }
+);
+
+function salinDenganFallback(teks: string): boolean {
+  const ta = document.createElement("textarea");
+  ta.value = teks;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "-9999px";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, teks.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+async function salinLinkQr() {
+  if (!qrTrackingUrl.value) return;
+  let berhasil = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(qrTrackingUrl.value);
+      berhasil = true;
+    }
+  } catch {
+    berhasil = false;
+  }
+  if (!berhasil) {
+    berhasil = salinDenganFallback(qrTrackingUrl.value);
+  }
+  if (berhasil) {
+    qrTersalin.value = true;
+    toast.success("Tautan QR berhasil disalin.", 2600);
+    window.clearTimeout(qrSalinTimer);
+    qrSalinTimer = window.setTimeout(() => {
+      qrTersalin.value = false;
+    }, 2000);
+  } else {
+    toast.error("Gagal menyalin tautan. Silakan coba lagi.");
+  }
+}
 const memuat = ref(false);
 const galat = ref("");
 const lampiranUrls = ref<Record<number, string>>({});
@@ -525,12 +742,11 @@ const hrdUbahInfo = computed(() => {
   if (!d) return null;
   const pada = d.jenis === "ijin" ? d.pj_hrd_ubah_pada : d.pl_hrd_ubah_pada;
   if (!pada) return null;
-  const by = String((d.jenis === "ijin" ? d.pj_hrd_ubah_by : d.pl_hrd_ubah_by) || "").trim();
   const ringkasan = String((d.jenis === "ijin" ? d.pj_hrd_ubah_ringkasan : d.pl_hrd_ubah_ringkasan) || "")
     .trim()
     .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3/$2/$1");
   return {
-    oleh: by && !/^hrd$/i.test(by) ? formatNama(by) : "HRD",
+    oleh: "HRD",
     pada: waktu(pada),
     ringkasan,
   };
@@ -1021,12 +1237,26 @@ function bagikanWa() {
     alasan: String(d.alasan || d.pj_alasan || "").trim(),
     jumlahKaryawan: daftar.value.length,
     adaLampiran: daftarLampiran.value.length > 0,
+    panggilan:
+      d.jenis === "lembur" &&
+      daftar.value.some((k: any) => (k.rincian || []).some((r: any) => Boolean(r.panggilan))),
+    hariLibur:
+      d.jenis === "lembur" &&
+      daftar.value.some((k: any) => (k.rincian || []).some((r: any) => Boolean(r.hari_libur))),
   });
   window.open(url, "_blank", "noopener");
 }
 
-onMounted(muat);
-onUnmounted(kosongkanLampiran);
+onMounted(() => {
+  window.addEventListener("popstate", onPopStateQr);
+  document.addEventListener("keydown", onKeydownQr);
+  void muat();
+});
+onUnmounted(() => {
+  window.removeEventListener("popstate", onPopStateQr);
+  document.removeEventListener("keydown", onKeydownQr);
+  kosongkanLampiran();
+});
 </script>
 
 <style scoped>
@@ -1072,5 +1302,150 @@ onUnmounted(kosongkanLampiran);
 .konfirmasi-batal-aksi .btn {
   width: auto;
   min-width: 96px;
+}
+
+.qr-card {
+  margin-bottom: 12px;
+}
+
+.qr-card-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.qr-thumb-btn {
+  flex-shrink: 0;
+  padding: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: #ffffff;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.qr-thumb-img {
+  width: 92px;
+  height: 92px;
+  display: block;
+}
+
+.qr-card-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.qr-card-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 3px;
+}
+
+.qr-card-desc {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.qr-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qr-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.qr-act-btn.is-copied {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.qr-act-primary {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: #ffffff;
+}
+
+.qr-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.qr-modal-card {
+  width: 100%;
+  max-width: 340px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  padding: 20px;
+  text-align: center;
+  box-shadow: var(--shadow-lg);
+}
+
+.qr-modal-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.qr-modal-tiket {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-top: 2px;
+  margin-bottom: 14px;
+}
+
+.qr-modal-frame {
+  display: inline-block;
+  padding: 10px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid var(--border-default);
+}
+
+.qr-modal-img {
+  width: 220px;
+  height: 220px;
+  display: block;
+}
+
+.qr-modal-hint {
+  margin: 12px 0 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+@media (max-width: 420px) {
+  .qr-card-body {
+    align-items: flex-start;
+  }
+  .qr-thumb-img {
+    width: 80px;
+    height: 80px;
+  }
 }
 </style>

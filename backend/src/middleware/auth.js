@@ -41,6 +41,10 @@ export const verifyToken = async (req, res, next) => {
         return res.status(401).json({ success: false, message: 'Token tidak valid' })
     }
 
+    if (payload?.purpose === 'login_verifikasi') {
+        return res.status(401).json({ success: false, message: 'Selesaikan verifikasi login terlebih dahulu' })
+    }
+
     try {
         // Karyawan yang dinonaktifkan di tengah sesi langsung ditolak 401 -> frontend auto-logout.
         const status = await cekAkunAktif(payload?.nik)

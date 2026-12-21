@@ -8,21 +8,6 @@
       </div>
     </section>
 
-    <!-- Pengingat ganti password awal (tahun lahir) -->
-    <div v-if="auth.profil?.masih_password_awal" class="notif notif-peringatan home-alert" role="alert">
-      <div class="home-alert-body">
-        <Icon name="alert-circle" size="sm" class="home-alert-icon" />
-        <p class="home-alert-text">
-          <strong>Keamanan Akun:</strong> Anda masih menggunakan password awal (tahun lahir).
-          Segera ubah password Anda demi keamanan akun.
-        </p>
-      </div>
-      <router-link to="/profil#ganti-password" class="home-alert-link">
-        <span>Ubah Password</span>
-        <Icon name="external-link" size="sm" style="width: 13px; height: 13px" />
-      </router-link>
-    </div>
-
     <!-- Peringatan atasan langsung belum diatur / tidak aktif -->
     <div v-if="auth.profil?.peringatan_atasan" class="notif notif-peringatan home-alert" role="alert">
       <div class="home-alert-body">
@@ -144,210 +129,166 @@
       </div>
     </section>
 
-    <!-- Aksi cepat pengajuan -->
-    <section class="actions-section" aria-labelledby="aksi-cepat-heading">
-      <div class="section-head">
-        <h2 id="aksi-cepat-heading" class="section-title">Buat Pengajuan Baru</h2>
-      </div>
-
-      <div class="quick-grid">
-        <div class="ds-card quick-card">
-          <div class="quick-main">
-            <span class="quick-icon" aria-hidden="true">
-              <Icon name="file" size="md" />
-            </span>
-            <div class="quick-copy">
-              <h3 class="quick-title">Pengajuan Izin</h3>
-              <p class="quick-desc">
-                Izin mandiri atau kolektif untuk sakit, keperluan pribadi, dan jenis izin lainnya.
-              </p>
-            </div>
-          </div>
-          <div class="quick-actions">
-            <router-link to="/pengajuan/izin" class="ds-btn ds-btn-primary quick-btn">
-              <Icon name="plus" size="sm" />
-              <span>Ajukan Izin</span>
-            </router-link>
-            <router-link :to="{ name: 'riwayat-pengajuan', query: { jenis: 'ijin' } }" class="ds-btn ds-btn-secondary quick-btn">
-              <span>Riwayat Izin</span>
-            </router-link>
-          </div>
-        </div>
-
-        <div class="ds-card quick-card">
-          <div class="quick-main">
-            <span class="quick-icon" aria-hidden="true">
-              <Icon name="clock" size="md" />
-            </span>
-            <div class="quick-copy">
-              <h3 class="quick-title">Pengajuan Lembur</h3>
-              <p class="quick-desc">
-                Surat perintah lembur mandiri atau kolektif beserta rincian tanggal dan jam kerja.
-              </p>
-            </div>
-          </div>
-          <div class="quick-actions">
-            <router-link to="/pengajuan/lembur" class="ds-btn ds-btn-primary quick-btn">
-              <Icon name="plus" size="sm" />
-              <span>Ajukan Lembur</span>
-            </router-link>
-            <router-link :to="{ name: 'riwayat-pengajuan', query: { jenis: 'lembur' } }" class="ds-btn ds-btn-secondary quick-btn">
-              <span>Riwayat Lembur</span>
-            </router-link>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Aktivitas terbaru -->
-    <section class="activity-section" aria-labelledby="aktivitas-heading">
+    <!-- Riwayat scan absensi 7 hari terakhir -->
+    <section class="activity-section" aria-labelledby="absensi-heading">
       <div class="section-head section-head-stack">
         <div class="section-title-row">
-          <h2 id="aktivitas-heading" class="section-title">Aktivitas Terbaru</h2>
-          <router-link to="/riwayat/pengajuan" class="ds-btn ds-btn-ghost view-all-link">
-            <span>Lihat semua</span>
-            <Icon name="chevron-right" size="sm" />
-          </router-link>
+          <h2 id="absensi-heading" class="section-title">Riwayat Scan Absensi</h2>
+          <span class="absen-range-pill">7 Hari Terakhir</span>
         </div>
-        <p class="section-sub">Lima pengajuan terakhir yang Anda ajukan atau libatkan NIK Anda.</p>
+        <p class="section-sub">Rekap scan masuk &amp; keluar Anda dalam 7 hari terakhir.</p>
       </div>
 
-      <!-- Error aktivitas -->
-      <div v-if="galatAktivitas" class="ds-error-box" role="alert">
+      <div v-if="galatAbsensi" class="ds-error-box" role="alert">
         <div class="ds-error-body">
           <Icon name="alert-circle" size="sm" />
-          <span>{{ galatAktivitas }}</span>
+          <span>{{ galatAbsensi }}</span>
         </div>
-        <button type="button" class="ds-btn-retry" @click="muatAktivitas">Coba lagi</button>
+        <button type="button" class="ds-btn-retry" @click="muatAbsensi">Coba lagi</button>
       </div>
 
-      <!-- Skeleton aktivitas -->
       <div
-        v-else-if="memuatAktivitas"
+        v-else-if="memuatAbsensi"
         class="ds-card activity-skeleton"
         aria-busy="true"
-        aria-label="Memuat aktivitas terbaru"
+        aria-label="Memuat riwayat scan absensi"
       >
         <div v-for="n in 3" :key="n" class="skel-row">
           <div style="flex: 1; display: flex; flex-direction: column; gap: 8px">
-            <div class="skeleton" style="width: 42%; height: 15px" />
-            <div class="skeleton" style="width: 68%; height: 13px" />
+            <div class="skeleton" style="width: 40%; height: 15px" />
+            <div class="skeleton" style="width: 58%; height: 13px" />
           </div>
-          <div class="skeleton" style="width: 112px; height: 26px" />
+          <div class="skeleton" style="width: 118px; height: 26px" />
         </div>
       </div>
 
-      <!-- Empty state aktivitas -->
-      <div v-else-if="aktivitas.length === 0" class="ds-empty">
-        <span class="ds-empty-icon" aria-hidden="true">
-          <Icon name="inbox" size="md" />
-        </span>
-        <h3 class="ds-empty-title">Belum ada pengajuan tercatat</h3>
-        <p class="ds-empty-desc">
-          Pengajuan izin atau lembur yang Anda kirim, maupun pengajuan kolektif yang mencantumkan NIK Anda, akan tampil di sini.
-        </p>
-        <div class="ds-empty-actions">
-          <router-link to="/pengajuan/izin" class="ds-btn ds-btn-primary">
-            <Icon name="plus" size="sm" />
-            <span>Ajukan Izin</span>
-          </router-link>
-          <router-link to="/pengajuan/lembur" class="ds-btn ds-btn-secondary">
-            <Icon name="plus" size="sm" />
-            <span>Ajukan Lembur</span>
-          </router-link>
-        </div>
-      </div>
-
-      <!-- Daftar aktivitas: tabel di desktop/tablet, card list di layar kecil -->
       <div v-else class="ds-card activity-wrap">
-        <table class="activity-table">
+        <div v-if="kodeAbsensiKosong" class="absen-info-bar" role="status">
+          <Icon name="alert-circle" size="sm" />
+          <span>Kode absensi Anda belum diatur di master karyawan. Hubungi HRD bila data scan tidak muncul.</span>
+        </div>
+
+        <table class="activity-table absen-table">
           <thead>
             <tr>
-              <th scope="col">Tiket &amp; Jenis</th>
               <th scope="col">Tanggal</th>
-              <th scope="col">Tipe</th>
-              <th scope="col">Status</th>
-              <th scope="col" class="col-action">Detail</th>
+              <th scope="col">Scan Masuk</th>
+              <th scope="col">Scan Keluar</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in aktivitas" :key="`${item.jenis}-${item.tiket}`">
-              <td>
-                <div class="cell-primary">
-                  <span class="type-tag" :class="item.jenis === 'lembur' ? 'tag-lembur' : 'tag-izin'">
-                    {{ item.jenis_label }}
-                  </span>
-                  <span class="ticket-code tabular-nums">{{ item.tiket }}</span>
-                </div>
-                <p v-if="item.jenis_nama" class="cell-sub">{{ item.jenis_nama }}</p>
+            <tr
+              v-for="row in riwayatAbsensi"
+              :key="row.tanggal"
+              :class="{ 'absen-row-terlambat': row.status === 'terlambat' }"
+            >
+              <td class="tabular-nums">
+                <span class="cell-date">{{ formatHariTanggal(row.tanggal) }}</span>
+                <p v-if="row.keterangan" class="cell-sub">{{ row.keterangan }}</p>
               </td>
               <td class="tabular-nums">
-                <span class="cell-date">{{ formatRentang(item.tanggal_mulai, item.tanggal_akhir, item.tanggal_list) }}</span>
-                <p class="cell-sub">Dibuat {{ formatWaktuRingkas(item.tanggal_buat) }}</p>
-              </td>
-              <td>
-                <span class="cell-type">
-                  {{ item.tipe === "kolektif" ? `Kolektif (${item.jumlah_karyawan} orang)` : "Mandiri" }}
-                </span>
-                <p class="cell-sub">
-                  {{ item.saya_pengaju ? "Diajukan oleh Anda" : `Pengaju: ${formatNama(item.pengaju_nama) || item.pengaju_nik}` }}
-                </p>
-              </td>
-              <td>
-                <StatusBadge :status="item.status" :label="item.status_label" />
-              </td>
-              <td class="col-action">
-                <router-link
-                  :to="{ name: 'tracking-detail', params: { jenis: item.jenis, tiket: item.tiket } }"
-                  class="ds-btn ds-btn-ghost row-detail-btn"
-                  :aria-label="`Lihat detail ${item.jenis_label} ${item.tiket}`"
+                <span
+                  :class="[
+                    row.scan_masuk ? 'absen-jam' : 'absen-jam-kosong',
+                    { 'absen-jam-terlambat': row.status === 'terlambat' },
+                  ]"
                 >
-                  <span>Detail</span>
-                  <Icon name="chevron-right" size="sm" />
-                </router-link>
+                  {{ row.scan_masuk || "—" }}
+                </span>
+              </td>
+              <td class="tabular-nums">
+                <span :class="row.scan_keluar ? 'absen-jam' : 'absen-jam-kosong'">
+                  {{ row.scan_keluar || "—" }}
+                </span>
               </td>
             </tr>
           </tbody>
         </table>
 
-        <!-- Card list untuk layar kecil -->
-        <ul class="activity-cards" aria-label="Daftar aktivitas terbaru">
-          <li v-for="item in aktivitas" :key="`m-${item.jenis}-${item.tiket}`" class="act-card">
-            <router-link
-              :to="{ name: 'tracking-detail', params: { jenis: item.jenis, tiket: item.tiket } }"
-              class="act-card-link"
-            >
-              <div class="act-card-top">
-                <span class="type-tag" :class="item.jenis === 'lembur' ? 'tag-lembur' : 'tag-izin'">
-                  {{ item.jenis_label }}
-                </span>
-                <StatusBadge size="sm" :status="item.status" :label="item.status_label" />
+        <ul class="activity-cards absen-cards" aria-label="Daftar scan absensi 7 hari terakhir">
+          <li
+            v-for="row in riwayatAbsensi"
+            :key="`m-${row.tanggal}`"
+            class="act-card absen-card"
+            :class="{ 'absen-card-terlambat': row.status === 'terlambat' }"
+          >
+            <div class="absen-card-top">
+              <span class="absen-card-date tabular-nums">{{ formatHariTanggal(row.tanggal) }}</span>
+            </div>
+            <div class="absen-card-times tabular-nums">
+              <div class="absen-time-box" :class="{ 'absen-time-box-terlambat': row.status === 'terlambat' }">
+                <span class="absen-time-lbl">Masuk</span>
+                <strong
+                  :class="[
+                    row.scan_masuk ? 'absen-jam' : 'absen-jam-kosong',
+                    { 'absen-jam-terlambat': row.status === 'terlambat' },
+                  ]"
+                >
+                  {{ row.scan_masuk || "—" }}
+                </strong>
               </div>
-
-              <div class="ticket-code tabular-nums">{{ item.tiket }}</div>
-
-              <p v-if="item.jenis_nama" class="act-card-kind">{{ item.jenis_nama }}</p>
-
-              <div class="act-card-meta">
-                <span class="tabular-nums">{{ formatRentang(item.tanggal_mulai, item.tanggal_akhir, item.tanggal_list) }}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {{ item.tipe === "kolektif" ? `Kolektif (${item.jumlah_karyawan} orang)` : "Mandiri" }}
-                </span>
+              <div class="absen-time-box">
+                <span class="absen-time-lbl">Keluar</span>
+                <strong :class="row.scan_keluar ? 'absen-jam' : 'absen-jam-kosong'">{{ row.scan_keluar || "—" }}</strong>
               </div>
-
-              <div class="act-card-foot">
-                <span class="tabular-nums">Diajukan {{ formatWaktuRingkas(item.tanggal_buat) }}</span>
-                <span class="act-open-label">
-                  Lihat detail
-                  <Icon name="chevron-right" size="sm" />
-                </span>
-              </div>
-            </router-link>
+            </div>
+            <p v-if="row.keterangan" class="absen-card-note">{{ row.keterangan }}</p>
           </li>
         </ul>
       </div>
     </section>
+
+    <!-- Panduan & Video Tutorial SIP (muncul otomatis bila diatur di HRIS) -->
+    <section v-if="panduanVideoUrl || panduanManualUrl" class="panduan-home-card ds-card" aria-label="Panduan penggunaan SIP">
+      <div class="panduan-home-copy">
+        <Icon name="info" size="sm" class="panduan-home-icon" />
+        <div>
+          <strong>Panduan Penggunaan SIP</strong>
+          <p>
+            Pelajari alur pengajuan izin &amp; lembur lewat
+            {{ panduanVideoUrl && panduanManualUrl ? 'video tutorial atau buku panduan' : panduanVideoUrl ? 'video tutorial' : 'buku panduan' }}.
+          </p>
+        </div>
+      </div>
+      <div class="panduan-home-actions">
+        <a
+          v-if="panduanVideoUrl"
+          :href="panduanVideoUrl"
+          target="_blank"
+          rel="noopener"
+          class="panduan-home-btn"
+        >
+          <span>Video Tutorial</span>
+          <Icon name="external-link" size="sm" />
+        </a>
+        <button
+          v-if="panduanManualUrl && panduanManualTipe === 'pdf'"
+          type="button"
+          class="panduan-home-btn is-secondary"
+          @click="pdfViewerOpen = true"
+        >
+          <span>User Manual</span>
+          <Icon name="file" size="sm" />
+        </button>
+        <a
+          v-else-if="panduanManualUrl"
+          :href="panduanManualUrl"
+          target="_blank"
+          rel="noopener"
+          class="panduan-home-btn is-secondary"
+        >
+          <span>User Manual</span>
+          <Icon name="external-link" size="sm" />
+        </a>
+      </div>
+    </section>
+
+    <PdfViewerModal
+      :open="pdfViewerOpen"
+      endpoint="/public/panduan/user_manual/file"
+      :judul="panduanManualNama || 'User Manual SIP'"
+      @close="pdfViewerOpen = false"
+    />
   </div>
 </template>
 
@@ -359,6 +300,7 @@ import api, { pesanError } from "@/api/axios";
 import { useToast } from "@/composables/useToast";
 import Icon from "@/components/Icons.vue";
 import StatusBadge from "@/components/StatusBadge.vue";
+import PdfViewerModal from "@/components/PdfViewerModal.vue";
 import { formatNama, kelompokkanTanggalISO } from "@/utils/periode";
 
 interface AktivitasItem {
@@ -379,15 +321,51 @@ interface AktivitasItem {
   jenis_nama: string | null;
 }
 
+interface AbsensiItem {
+  tanggal: string;
+  scan_masuk: string | null;
+  scan_keluar: string | null;
+  status: "masuk" | "terlambat" | "tidak_masuk" | "belum_validasi" | "belum_terdeteksi";
+  status_label: string;
+  tervalidasi: boolean;
+  keterangan: string | null;
+}
+
 const router = useRouter();
 const auth = useAuthStore();
 const toast = useToast();
+const panduanVideoUrl = ref("");
+const panduanManualUrl = ref("");
+const panduanManualTipe = ref<"link" | "pdf">("link");
+const panduanManualNama = ref("User Manual SIP");
+const pdfViewerOpen = ref(false);
+
+async function muatPanduanPublik() {
+  try {
+    const { data } = await api.get("/public/panduan");
+    const d = data?.data;
+    if (d?.video_tutorial?.tersedia && d.video_tutorial.url) {
+      panduanVideoUrl.value = String(d.video_tutorial.url);
+    }
+    if (d?.user_manual?.tersedia && d.user_manual.url) {
+      panduanManualUrl.value = String(d.user_manual.url);
+      panduanManualTipe.value = d.user_manual.tipe === "pdf" ? "pdf" : "link";
+      panduanManualNama.value = String(d.user_manual.file_nama || d.user_manual.judul || "User Manual SIP");
+    }
+  } catch {
+    /* abaikan */
+  }
+}
 
 const memuatRingkasan = ref(true);
+const memuatAbsensi = ref(true);
 const memuatAktivitas = ref(true);
 const galatUtama = ref("");
+const galatAbsensi = ref("");
 const galatAktivitas = ref("");
 
+const riwayatAbsensi = ref<AbsensiItem[]>([]);
+const kodeAbsensiKosong = ref(false);
 const aktivitas = ref<AktivitasItem[]>([]);
 
 const HARI = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
@@ -455,6 +433,13 @@ function formatTanggalPendek(tgl?: string | null): string {
   return `${Number(m[3])} ${BULAN_PENUH[Number(m[2]) - 1]} ${m[1]}`;
 }
 
+function formatHariTanggal(tgl?: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(tgl || ""));
+  if (!m) return "-";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return `${HARI[d.getDay()]}, ${m[3]}/${m[2]}/${m[1]}`;
+}
+
 function formatRentang(mulai?: string | null, akhir?: string | null, daftar?: string[] | null): string {
   if (Array.isArray(daftar) && daftar.length > 0) {
     const grup = kelompokkanTanggalISO(daftar);
@@ -489,6 +474,21 @@ async function muatRingkasan() {
   }
 }
 
+async function muatAbsensi() {
+  memuatAbsensi.value = true;
+  galatAbsensi.value = "";
+  try {
+    const { data } = await api.get("/dashboard/absensi", { params: { hari: 7 } });
+    riwayatAbsensi.value = data.data?.items || [];
+    kodeAbsensiKosong.value = !data.data?.kode_absensi;
+  } catch (err) {
+    galatAbsensi.value = `Gagal memuat riwayat absensi: ${pesanError(err)}`;
+    riwayatAbsensi.value = [];
+  } finally {
+    memuatAbsensi.value = false;
+  }
+}
+
 async function muatAktivitas() {
   memuatAktivitas.value = true;
   galatAktivitas.value = "";
@@ -506,14 +506,15 @@ async function muatAktivitas() {
 }
 
 async function muatSemua(manual = false) {
-  await Promise.all([muatRingkasan(), muatAktivitas()]);
-  if (manual && !galatUtama.value && !galatAktivitas.value) {
+  await Promise.all([muatRingkasan(), muatAbsensi()]);
+  if (manual && !galatUtama.value && !galatAbsensi.value) {
     toast.success("Ringkasan beranda diperbarui.");
   }
 }
 
 onMounted(() => {
   muatSemua(false);
+  void muatPanduanPublik();
 });
 </script>
 
@@ -1178,6 +1179,209 @@ onMounted(() => {
     gap: 2px;
     font-weight: 700;
     color: var(--brand-primary);
+  }
+}
+
+/* Riwayat Scan Absensi */
+.absen-range-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+}
+
+.absen-info-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  color: var(--status-warning-text, #92400e);
+  background: var(--status-warning-bg, #fef3c7);
+  border-bottom: 1px solid var(--border-default);
+}
+
+.absen-jam {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.absen-jam-kosong {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.absen-jam-terlambat {
+  color: var(--status-danger-text, #dc2626);
+}
+
+.absen-row-terlambat td {
+  background: var(--status-danger-bg, rgba(220, 38, 38, 0.08));
+}
+
+.absen-card-terlambat {
+  background: var(--status-danger-bg, rgba(220, 38, 38, 0.06));
+}
+
+.absen-time-box-terlambat {
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.absen-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.absen-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.absen-card-date {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.absen-card-times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.absen-time-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  font-size: 12.5px;
+}
+
+.absen-time-lbl {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.absen-card-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.panduan-home-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.panduan-home-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.panduan-home-icon {
+  color: var(--brand-primary);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.panduan-home-copy strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.panduan-home-copy p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.panduan-home-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panduan-home-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--brand-primary);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform 160ms var(--ease-spring),
+    box-shadow 180ms var(--ease-spring),
+    opacity 150ms ease,
+    background-color var(--transition-fast);
+}
+
+.panduan-home-btn.is-secondary {
+  background: var(--bg-subtle);
+  color: var(--brand-primary);
+  border: 1px solid var(--border-default);
+}
+
+@media (hover: hover) {
+  .panduan-home-btn:hover {
+    opacity: 0.94;
+    transform: translateY(-1px) scale(1.01);
+    box-shadow: 0 6px 14px -6px rgba(15, 44, 82, 0.28);
+  }
+}
+
+.panduan-home-btn:active {
+  transform: scale(0.97);
+  box-shadow: none;
+}
+
+@media (max-width: 640px) {
+  .panduan-home-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .panduan-home-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  }
+
+  .panduan-home-btn {
+    width: 100%;
+    min-height: 40px;
   }
 }
 </style>

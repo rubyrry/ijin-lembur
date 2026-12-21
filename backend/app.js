@@ -3,6 +3,7 @@ import cors from 'cors'
 import dotenv from 'dotenv'
 import routes from './src/routes.js'
 import { errorHandler } from './src/middleware/errorHandler.js'
+import { mulaiSchedulerReminderEmail } from './src/services/emailReminderService.js'
 
 dotenv.config()
 
@@ -28,5 +29,6 @@ app.use((req, res) => {
 app.use(errorHandler)
 
 app.listen(PORT, () => {
-    console.log(`🚀 API Ijin & Lembur -> http://localhost:${PORT}/api`)
+    console.log(`🚀 API SIP (Sistem Izin Pegawai) -> http://localhost:${PORT}/api`)
+    mulaiSchedulerReminderEmail()
 })

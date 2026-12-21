@@ -3,6 +3,19 @@ import bcrypt from 'bcryptjs'
 import pool from '../config/database.js'
 import { success, error } from '../helpers/response.js'
 import { daftarBawahanRantai, isJabatanManager, telusuriRantaiAtasan } from '../helpers/rantaiAtasan.js'
+import { cekAkunAktif } from '../middleware/auth.js'
+import {
+    ambilIp,
+    bacaRetensiHari,
+    jadwalkanPembersihanRetensi,
+    ringkasUserAgent,
+    validasiVerifikasiPayload,
+} from '../helpers/verifikasiLogin.js'
+import {
+    kirimEmailTesUntukNik,
+    validasiEmail,
+    validasiJamReminder,
+} from '../services/emailReminderService.js'
 
 /**
  * Autentikasi aplikasi mobile izin & lembur.
@@ -65,6 +78,11 @@ async function profilKaryawan(nik, conn = pool) {
                 k.kar_dep_kode AS departemen, d.dep_nama AS departemen_nama,
                 k.kar_jab_kode AS jabatan, j.jab_nama AS jabatan_nama,
                 k.kar_bagian AS bagian, k.kar_status_aktif AS aktif,
+                k.kar_no_bpjs AS no_bpjs_kesehatan,
+                k.kar_no_NAKER AS no_bpjs_ketenagakerjaan,
+                k.kar_status_BPJS AS status_bpjs_kode,
+                k.kar_email AS email,
+                COALESCE(k.reminder_email_jam, 8) AS reminder_email_jam,
                 k.kar_nik_atasan AS atasan_nik, a.kar_nama AS atasan_nama,
                 a.kar_notelp AS atasan_telp, a.kar_jenkel AS atasan_jenkel,
                 a.kar_status_aktif AS atasan_aktif, ja.jab_nama AS atasan_jabatan,
@@ -131,6 +149,16 @@ async function profilKaryawan(nik, conn = pool) {
     }
 }
 
+function labelStatusBpjs(kode) {
+    const n = Number(kode)
+    if (n === 1) return 'Perusahaan'
+    if (n === 2) return 'Mandiri'
+    if (n === 3) return 'Jamkesmas'
+    if (n === 4) return 'Perusahaan Lain'
+    if (n === 5) return 'NonAktif Perusahaan'
+    return 'Belum Ada'
+}
+
 function formatUserProfil(profil, roles) {
     return {
         nik: profil.nik,
@@ -142,6 +170,12 @@ function formatUserProfil(profil, roles) {
         jabatan: profil.jabatan,
         jabatan_nama: profil.jabatan_nama || null,
         bagian: profil.bagian,
+        no_bpjs_kesehatan: String(profil.no_bpjs_kesehatan || '').trim() || null,
+        no_bpjs_ketenagakerjaan: String(profil.no_bpjs_ketenagakerjaan || '').trim() || null,
+        status_bpjs_kode: Number(profil.status_bpjs_kode || 0),
+        status_bpjs: labelStatusBpjs(profil.status_bpjs_kode),
+        email: String(profil.email || '').trim() || null,
+        reminder_email_jam: Number(profil.reminder_email_jam ?? 8),
         atasan_nik: profil.atasan_nik || null,
         atasan_nama: profil.atasan_nama || null,
         atasan_jabatan: profil.atasan_jabatan || null,
@@ -160,15 +194,32 @@ function formatUserProfil(profil, roles) {
         masih_password_awal: Boolean(profil.masih_password_awal),
         bawahan_langsung: Number(profil.bawahan_langsung || 0),
         total_bawahan: Number(profil.total_bawahan || 0),
+        boleh_kolektif:
+            roles.includes('atasan') ||
+            roles.includes('manager') ||
+            Boolean(profil.langsung_hrd),
         roles,
     }
 }
 
-const signToken = (user, roles) =>
+const signToken = (user, roles, loginVerifikasiId = null) =>
     jwt.sign(
-        { nik: user.nik, nama: user.nama, roles, pabrik: user.pabrik },
+        {
+            nik: user.nik,
+            nama: user.nama,
+            roles,
+            pabrik: user.pabrik,
+            ...(loginVerifikasiId ? { login_verifikasi_id: loginVerifikasiId } : {}),
+        },
         process.env.JWT_SECRET,
-        { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+        { expiresIn: process.env.JWT_EXPIRES_IN || '1h' }
+    )
+
+const signLoginToken = (nik) =>
+    jwt.sign(
+        { purpose: 'login_verifikasi', nik },
+        process.env.JWT_SECRET,
+        { expiresIn: '10m' }
     )
 
 /** Password awal akun mobile: tahun lahir, atau "123456" bila kar_tgllahir kosong. */
@@ -220,6 +271,21 @@ export const login = async (req, res, next) => {
             if (!cocok) return error(res, 'NIK atau password salah', 401)
         }
 
+        // Mode 2 tahap (UI web/mobile): verifikasi foto wajah / lewati sebelum sesi aktif.
+        if (req.body?.step_verifikasi === true) {
+            const retensiHari = await bacaRetensiHari(pool)
+            return success(
+                res,
+                {
+                    perlu_verifikasi: true,
+                    login_token: signLoginToken(nik),
+                    retensi_hari: retensiHari,
+                    user: { nik, nama: k.kar_nama },
+                },
+                'Lanjutkan verifikasi wajah untuk masuk'
+            )
+        }
+
         const profil = await profilKaryawan(nik)
         const roles = await resolveRoles(nik)
 
@@ -229,6 +295,85 @@ export const login = async (req, res, next) => {
                 token: signToken(profil, roles),
                 roles,
                 user: formatUserProfil(profil, roles),
+            },
+            'Login berhasil'
+        )
+    } catch (err) {
+        next(err)
+    }
+}
+
+/**
+ * POST /auth/verifikasi-login
+ * Tahap 2 login: simpan foto wajah terkompresi (multipart field "foto") atau
+ * status lewati ke `tlogin_verifikasi`, lalu terbitkan JWT sesi yang memuat `login_verifikasi_id`.
+ */
+export const verifikasiLogin = async (req, res, next) => {
+    try {
+        const authHeader = req.headers.authorization
+        const headerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null
+        const loginToken = String(req.body?.login_token || headerToken || '').trim()
+        if (!loginToken) {
+            return error(res, 'Sesi verifikasi login tidak ditemukan, silakan login ulang', 401)
+        }
+
+        let payload
+        try {
+            payload = jwt.verify(loginToken, process.env.JWT_SECRET)
+        } catch (err) {
+            if (err.name === 'TokenExpiredError') {
+                return error(res, 'Waktu verifikasi habis, silakan masukkan NIK dan password lagi', 401)
+            }
+            return error(res, 'Token verifikasi tidak valid, silakan login ulang', 401)
+        }
+
+        if (payload?.purpose !== 'login_verifikasi' || !payload?.nik) {
+            return error(res, 'Token verifikasi tidak valid', 401)
+        }
+
+        const nik = String(payload.nik).trim()
+        const statusAkun = await cekAkunAktif(nik)
+        if (!statusAkun.ok) return error(res, statusAkun.message, 403)
+
+        const cek = validasiVerifikasiPayload({
+            mode: req.body?.mode,
+            statusLewati: req.body?.status_lewati,
+            alasan: req.body?.alasan_lewati,
+            consent: req.body?.consent,
+            fileBuffer: req.file?.buffer ?? null,
+        })
+        if (!cek.ok) return error(res, cek.pesan, 400)
+
+        const [ins] = await pool.query(
+            `INSERT INTO tlogin_verifikasi
+                (lv_nik, lv_status, lv_alasan_lewati, lv_consent_pada,
+                 lv_foto_blob, lv_foto_mime, lv_foto_ukuran, lv_user_agent, lv_ip)
+             VALUES (?, ?, ?, ${cek.consent ? 'NOW()' : 'NULL'}, ?, ?, ?, ?, ?)`,
+            [
+                nik,
+                cek.status,
+                cek.alasan,
+                cek.fotoBuffer,
+                cek.fotoMime,
+                cek.fotoUkuran,
+                ringkasUserAgent(req.headers['user-agent']),
+                ambilIp(req),
+            ]
+        )
+        const lvId = Number(ins.insertId)
+        jadwalkanPembersihanRetensi()
+
+        const profil = await profilKaryawan(nik)
+        if (!profil) return error(res, 'Karyawan tidak ditemukan', 404)
+        const roles = await resolveRoles(nik)
+
+        success(
+            res,
+            {
+                token: signToken(profil, roles, lvId),
+                roles,
+                user: formatUserProfil(profil, roles),
+                login_verifikasi_id: lvId,
             },
             'Login berhasil'
         )
@@ -288,5 +433,40 @@ export const gantiPassword = async (req, res, next) => {
         next(err)
     } finally {
         conn.release()
+    }
+}
+
+/** PUT /auth/preferensi-reminder — { email, reminder_email_jam: 0 | 8 | 9 } */
+export const updatePreferensiReminder = async (req, res, next) => {
+    try {
+        const nik = req.user.nik
+        const cekEmail = validasiEmail(req.body?.email)
+        if (!cekEmail.ok) return error(res, cekEmail.pesan, 400)
+        const cekJam = validasiJamReminder(req.body?.reminder_email_jam ?? 8)
+        if (!cekJam.ok) return error(res, cekJam.pesan, 400)
+
+        await pool.query(
+            'UPDATE tkaryawan SET kar_email = ?, reminder_email_jam = ? WHERE kar_Nik = ?',
+            [cekEmail.email || null, cekJam.jam, nik]
+        )
+        const labelJam = cekJam.jam === 0 ? 'nonaktif' : `pukul 0${cekJam.jam}:00 WIB`
+        success(
+            res,
+            { email: cekEmail.email || null, reminder_email_jam: cekJam.jam },
+            `Pengaturan pengingat email disimpan (${labelJam})`
+        )
+    } catch (err) {
+        next(err)
+    }
+}
+
+/** POST /auth/test-reminder-email — Kirim 1 email uji coba ke email milik user login. */
+export const testReminderEmail = async (req, res, next) => {
+    try {
+        const hasil = await kirimEmailTesUntukNik(req.user.nik)
+        success(res, hasil, `Email uji coba berhasil dikirim ke ${hasil.email}`)
+    } catch (err) {
+        if (err?.statusCode) return error(res, err.message, err.statusCode)
+        return error(res, `Gagal mengirim email tes: ${err?.message || 'periksa konfigurasi SMTP di .env'}`, 500)
     }
 }

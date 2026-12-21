@@ -258,7 +258,7 @@ async function ambilIzinLain(conn, { tiket, niks, tanggal, tanggal2, namaMap }) 
 
     const [terbit] = await conn.query(
         `SELECT i.ij_nik AS nik,
-                DATE_FORMAT(i.ij_tanggal, '%Y-%m-%d') AS tanggal,
+                DATE_FORMAT(i.ij_tanggal, '%d/%m/%Y') AS tanggal,
                 i.ij_nomor AS referensi,
                 COALESCE(j.ji_keterangan, '') AS jenis_izin
          FROM tijin i
@@ -274,8 +274,8 @@ async function ambilIzinLain(conn, { tiket, niks, tanggal, tanggal2, namaMap }) 
         `SELECT d.pj_nik AS nik,
                 h.pj_tiket AS referensi,
                 h.pj_status AS status,
-                DATE_FORMAT(h.pj_ij_tanggal, '%Y-%m-%d') AS tanggal,
-                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%Y-%m-%d') AS tanggal2,
+                DATE_FORMAT(h.pj_ij_tanggal, '%d/%m/%Y') AS tanggal,
+                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%d/%m/%Y') AS tanggal2,
                 COALESCE(j.ji_keterangan, '') AS jenis_izin
          FROM tpengajuan_ijin h
          INNER JOIN tpengajuan_ijin_dtl d ON d.pj_tiket = h.pj_tiket
@@ -358,6 +358,7 @@ export async function detailApproval(conn, { peran, jenis, tiket, nik }) {
                 jam_akhir: d.pl_jamakhir || null,
                 keterangan: d.pl_keterangan || '',
                 panggilan: Number(d.pl_panggilan) === 1,
+                hari_libur: Number(d.pl_hari_libur) === 1,
                 nomor_dokumen: d.pl_lem_nomor || null,
             })
         }

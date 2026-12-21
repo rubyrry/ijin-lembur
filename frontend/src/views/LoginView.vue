@@ -5,6 +5,7 @@
       <span class="aurora-blob b2" />
       <span class="aurora-blob b3" />
     </div>
+    <div class="login-stage">
     <div class="login-shell" :class="{ 'is-shaking': shaking }">
       <!-- Panel identitas & alur (desktop samping kiri, mobile header ringkas) -->
       <section class="brand-panel" aria-label="Informasi portal">
@@ -13,8 +14,8 @@
         <div class="brand-head">
           <div class="brand-logo-box">
             <img
-              src="/img/logo_izin_lembur.svg"
-              alt="Logo Izin &amp; Lembur"
+              src="/img/logo_izin_lembur.svg?v=3"
+              alt="Logo SIP"
               width="42"
               height="42"
               fetchpriority="high"
@@ -22,8 +23,8 @@
             />
           </div>
           <div class="brand-copy">
-            <p class="brand-org">Kencana HRIS</p>
-            <p class="brand-app">Portal Izin &amp; Lembur</p>
+            <p class="brand-org">Portal Karyawan</p>
+            <p class="brand-app">Sistem Izin Pegawai</p>
           </div>
         </div>
 
@@ -65,96 +66,226 @@
           </ol>
         </div>
 
-        <p class="brand-foot">&copy; {{ tahun }} Kencana HRIS</p>
+        <p class="brand-foot">&copy; {{ tahun }} SIP &middot; Sistem Izin Pegawai</p>
       </section>
 
       <!-- Panel form login -->
       <section class="form-panel" aria-labelledby="login-heading">
-        <div class="form-head">
-          <h1 id="login-heading" class="form-title">Masuk ke Akun</h1>
-          <p class="form-subtitle">Gunakan NIK karyawan Anda untuk melanjutkan.</p>
-        </div>
+        <template v-if="tahap === 'kredensial'">
+          <div class="form-head">
+            <h1 id="login-heading" class="form-title">Masuk ke Akun</h1>
+            <p class="form-subtitle">Gunakan NIK karyawan Anda untuk melanjutkan.</p>
+          </div>
 
-        <form class="login-form" novalidate @submit.prevent="kirim">
-          <FormField
-            label="NIK"
-            for-id="input-nik"
-            :error="nikError"
-            error-id="nik-error"
-          >
-            <div class="input-wrap">
-              <input
-                id="input-nik"
-                ref="nikInput"
-                v-model="nik"
-                type="text"
-                name="nik"
-                autocomplete="username"
-                inputmode="text"
-                enterkeyhint="next"
-                placeholder="Contoh: 001234567"
-                aria-required="true"
-                :disabled="memuat"
-                :aria-invalid="!!nikError"
-                :aria-describedby="nikError ? 'nik-error' : undefined"
-                @input="onNikInput"
-                @blur="validasiNik"
-                @keydown.enter.prevent="fokusPassword"
-              />
+          <form class="login-form" novalidate @submit.prevent="kirim">
+            <FormField
+              label="NIK"
+              for-id="input-nik"
+              :error="nikError"
+              error-id="nik-error"
+            >
+              <div class="input-wrap">
+                <input
+                  id="input-nik"
+                  ref="nikInput"
+                  v-model="nik"
+                  type="text"
+                  name="nik"
+                  autocomplete="username"
+                  inputmode="text"
+                  enterkeyhint="next"
+                  placeholder="Contoh: 001234567"
+                  aria-required="true"
+                  :disabled="memuat"
+                  :aria-invalid="!!nikError"
+                  :aria-describedby="nikError ? 'nik-error' : undefined"
+                  @input="onNikInput"
+                  @blur="validasiNik"
+                  @keydown.enter.prevent="fokusPassword"
+                />
+                <button
+                  v-if="nik && !memuat"
+                  type="button"
+                  class="input-action"
+                  aria-label="Hapus NIK"
+                  @click="bersihkanNik"
+                >
+                  <Icon name="x" size="sm" />
+                </button>
+              </div>
+            </FormField>
+
+            <FormField
+              label="Password"
+              for-id="input-password"
+              :error="passwordError"
+              error-id="password-error"
+            >
+              <template #label-extra>
+                <span v-if="capsLockOn" class="caps-badge" role="status">Caps Lock aktif</span>
+              </template>
+
+              <div class="input-wrap">
+                <input
+                  id="input-password"
+                  ref="passwordInput"
+                  v-model="password"
+                  :type="showPassword ? 'text' : 'password'"
+                  name="password"
+                  autocomplete="current-password"
+                  enterkeyhint="go"
+                  placeholder="Masukkan password Anda"
+                  aria-required="true"
+                  :disabled="memuat"
+                  :aria-invalid="!!passwordError"
+                  :aria-describedby="passwordError ? 'password-error' : undefined"
+                  @input="onPasswordInput"
+                  @blur="onPasswordBlur"
+                  @keydown="cekCapsLock"
+                  @keyup="cekCapsLock"
+                  @keydown.enter.prevent="kirim"
+                />
+                <button
+                  type="button"
+                  class="input-action"
+                  :aria-label="showPassword ? 'Sembunyikan password' : 'Tampilkan password'"
+                  :aria-pressed="showPassword"
+                  :disabled="memuat"
+                  @click="showPassword = !showPassword"
+                >
+                  <Icon :name="showPassword ? 'eye-off' : 'eye'" size="sm" />
+                </button>
+              </div>
+            </FormField>
+
+            <Transition name="fade-slide">
+              <div v-if="gagal" class="server-error" role="alert">
+                <Icon name="alert-circle" size="sm" class="server-error-icon" />
+                <span>{{ galat }}</span>
+              </div>
+            </Transition>
+
+            <button class="ds-btn ds-btn-primary submit-btn" type="submit" :disabled="memuat">
+              <Icon v-if="memuat" name="spinner" size="sm" />
+              <span>{{ memuat ? "Memeriksa akun..." : "Lanjut" }}</span>
+            </button>
+          </form>
+
+          <div class="hint-box" role="note">
+            <Icon name="info" size="sm" class="hint-icon" />
+            <div class="hint-body">
+              <p class="hint-text">
+                <strong>Password awal akun:</strong> tahun lahir Anda (contoh NIK
+                <code class="tabular-nums">001234567</code> dengan password
+                <code class="tabular-nums">1990</code>). Anda dapat menggantinya di menu Profil setelah masuk.
+              </p>
+              <p class="hint-text">
+                <strong>Lupa password?</strong> Hubungi HRD untuk mereset ke password awal (tahun lahir).
+              </p>
+              <p v-if="panduanVideoUrl || panduanManualUrl" class="hint-text hint-panduan">
+                <strong>Butuh panduan penggunaan?</strong>
+                <template v-if="panduanVideoUrl && panduanManualUrl">
+                  Tonton
+                  <a :href="panduanVideoUrl" target="_blank" rel="noopener" class="hint-link">Video Tutorial</a>
+                  atau baca
+                  <button
+                    v-if="panduanManualTipe === 'pdf'"
+                    type="button"
+                    class="hint-link hint-link-btn"
+                    @click="pdfViewerOpen = true"
+                  >
+                    User Manual
+                  </button>
+                  <a v-else :href="panduanManualUrl" target="_blank" rel="noopener" class="hint-link">User Manual</a>.
+                </template>
+                <template v-else-if="panduanVideoUrl">
+                  Tonton
+                  <a :href="panduanVideoUrl" target="_blank" rel="noopener" class="hint-link">Video Tutorial</a>.
+                </template>
+                <template v-else>
+                  Baca
+                  <button
+                    v-if="panduanManualTipe === 'pdf'"
+                    type="button"
+                    class="hint-link hint-link-btn"
+                    @click="pdfViewerOpen = true"
+                  >
+                    User Manual
+                  </button>
+                  <a v-else :href="panduanManualUrl" target="_blank" rel="noopener" class="hint-link">User Manual</a>.
+                </template>
+              </p>
+            </div>
+          </div>
+        </template>
+
+        <!-- Tahap 2: Verifikasi Foto Wajah Login -->
+        <div v-else class="verif-panel">
+          <div class="verif-head">
+            <div>
+              <h1 id="login-heading" class="form-title">Verifikasi Wajah</h1>
+              <p class="form-subtitle">
+                Halo, <strong>{{ namaVerif }}</strong>
+                <span class="tabular-nums"> ({{ nikVerif }})</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              class="verif-back"
+              :disabled="menyimpanVerif"
+              @click="kembaliKeKredensial"
+            >
+              Ganti akun
+            </button>
+          </div>
+
+          <div class="cam-frame" :class="{ 'is-ready': kameraStatus === 'aktif' }">
+            <video
+              v-show="kameraStatus === 'aktif'"
+              ref="videoEl"
+              class="cam-video"
+              autoplay
+              playsinline
+              muted
+            />
+            <div v-if="kameraStatus === 'aktif'" class="cam-guide" aria-hidden="true" />
+            <div v-if="kameraStatus === 'memuat'" class="cam-placeholder">
+              <Icon name="spinner" size="md" />
+              <strong>Menyiapkan kamera depan...</strong>
+              <span>Izinkan akses kamera pada popup browser untuk melanjutkan.</span>
+            </div>
+            <div v-else-if="kameraStatus !== 'aktif'" class="cam-placeholder is-warn">
+              <Icon name="camera" size="lg" />
+              <strong>{{ judulKameraGagal }}</strong>
+              <span>{{ pesanKameraGagal }}</span>
               <button
-                v-if="nik && !memuat"
+                v-if="kameraStatus === 'ditolak' || kameraStatus === 'galat'"
                 type="button"
-                class="input-action"
-                aria-label="Hapus NIK"
-                @click="bersihkanNik"
+                class="cam-retry-btn"
+                :disabled="menyimpanVerif"
+                @click="nyalakanKamera"
               >
-                <Icon name="x" size="sm" />
+                <Icon name="refresh" size="sm" />
+                <span>Coba Aktifkan Kamera</span>
               </button>
             </div>
-          </FormField>
+          </div>
 
-          <FormField
-            label="Password"
-            for-id="input-password"
-            :error="passwordError"
-            error-id="password-error"
-          >
-            <template #label-extra>
-              <span v-if="capsLockOn" class="caps-badge" role="status">Caps Lock aktif</span>
-            </template>
-
-            <div class="input-wrap">
+          <div class="consent-box" role="region" aria-label="Pemberitahuan privasi foto wajah">
+            <p class="consent-info">
+              Foto wajah diambil saat login untuk kebutuhan verifikasi pengajuan izin &amp; lembur pada sesi ini.
+              Foto hanya dapat dilihat oleh admin HRD yang berwenang dan akan dihapus otomatis setelah
+              <strong>{{ retensiHari }} hari</strong>.
+            </p>
+            <label class="consent-check">
               <input
-                id="input-password"
-                ref="passwordInput"
-                v-model="password"
-                :type="showPassword ? 'text' : 'password'"
-                name="password"
-                autocomplete="current-password"
-                enterkeyhint="go"
-                placeholder="Masukkan password Anda"
-                aria-required="true"
-                :disabled="memuat"
-                :aria-invalid="!!passwordError"
-                :aria-describedby="passwordError ? 'password-error' : undefined"
-                @input="onPasswordInput"
-                @blur="onPasswordBlur"
-                @keydown="cekCapsLock"
-                @keyup="cekCapsLock"
-                @keydown.enter.prevent="kirim"
+                v-model="setujuFoto"
+                type="checkbox"
+                :disabled="menyimpanVerif"
               />
-              <button
-                type="button"
-                class="input-action"
-                :aria-label="showPassword ? 'Sembunyikan password' : 'Tampilkan password'"
-                :aria-pressed="showPassword"
-                :disabled="memuat"
-                @click="showPassword = !showPassword"
-              >
-                <Icon :name="showPassword ? 'eye-off' : 'eye'" size="sm" />
-              </button>
-            </div>
-          </FormField>
+              <span>Saya memahami dan menyetujui pengambilan foto wajah untuk verifikasi login.</span>
+            </label>
+          </div>
 
           <Transition name="fade-slide">
             <div v-if="gagal" class="server-error" role="alert">
@@ -163,40 +294,99 @@
             </div>
           </Transition>
 
-          <button class="ds-btn ds-btn-primary submit-btn" type="submit" :disabled="memuat">
-            <Icon v-if="memuat" name="spinner" size="sm" />
-            <span>{{ memuat ? "Memproses masuk..." : "Masuk" }}</span>
-          </button>
-        </form>
+          <div class="verif-actions">
+            <button
+              v-if="kameraStatus === 'aktif'"
+              type="button"
+              class="ds-btn ds-btn-primary submit-btn"
+              :disabled="menyimpanVerif || !setujuFoto"
+              @click="ambilFotoDanMasuk"
+            >
+              <Icon v-if="menyimpanVerif" name="spinner" size="sm" />
+              <Icon v-else name="camera" size="sm" />
+              <span>{{ menyimpanVerif ? "Menyimpan verifikasi..." : "Ambil Foto & Masuk" }}</span>
+            </button>
 
-        <div class="hint-box" role="note">
-          <Icon name="info" size="sm" class="hint-icon" />
-          <div class="hint-body">
-            <p class="hint-text">
-              <strong>Password awal akun:</strong> tahun lahir Anda (contoh NIK
-              <code class="tabular-nums">001234567</code> dengan password
-              <code class="tabular-nums">1990</code>). Anda dapat menggantinya di menu Profil setelah masuk.
-            </p>
-            <p class="hint-text">
-              <strong>Lupa password?</strong> Hubungi HRD untuk mereset ke password awal (tahun lahir).
-            </p>
+            <button
+              type="button"
+              :class="[
+                'ds-btn',
+                bolehLewati ? 'ds-btn-primary submit-btn' : 'skip-btn is-disabled-cam',
+              ]"
+              :disabled="menyimpanVerif || !bolehLewati"
+              :title="
+                kameraStatus === 'memuat'
+                  ? 'Menunggu pemeriksaan / izin kamera browser'
+                  : kameraStatus === 'aktif'
+                    ? 'Kamera terdeteksi aktif — silakan ambil foto wajah untuk masuk'
+                    : kameraStatus === 'ditolak'
+                      ? 'Perangkat memiliki kamera — izinkan akses kamera pada browser'
+                      : undefined
+              "
+              @click="lewatiKameraDanMasuk"
+            >
+              <Icon v-if="menyimpanVerif && bolehLewati" name="spinner" size="sm" />
+              <span>
+                {{
+                  !bolehLewati
+                    ? "Lewati (Perangkat Tanpa Kamera / PC)"
+                    : menyimpanVerif
+                      ? "Memproses masuk..."
+                      : "Masuk Tanpa Foto (Lewati)"
+                }}
+              </span>
+            </button>
           </div>
         </div>
       </section>
     </div>
+
+    <div class="login-controls" role="toolbar" aria-label="Pengaturan tampilan">
+      <FontSizeMenu trigger-class="login-ctrl-btn" placement="top" />
+      <span class="login-ctrl-sep" aria-hidden="true" />
+      <button
+        type="button"
+        class="login-ctrl-btn theme-toggle-btn"
+        :aria-label="isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'"
+        :title="isDark ? 'Mode terang' : 'Mode gelap'"
+        @click="toggleTheme"
+      >
+        <svg v-if="isDark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+        <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+      </button>
+    </div>
+    </div>
+
+    <PdfViewerModal
+      :open="pdfViewerOpen"
+      endpoint="/public/panduan/user_manual/file"
+      :judul="panduanManualNama || 'User Manual SIP'"
+      @close="pdfViewerOpen = false"
+    />
   </main>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
-import { pesanError } from "@/api/axios";
+import api, { pesanError } from "@/api/axios";
+import { formatNama } from "@/utils/periode";
 import FormField from "@/components/FormField.vue";
 import Icon from "@/components/Icons.vue";
+import FontSizeMenu from "@/components/FontSizeMenu.vue";
+import PdfViewerModal from "@/components/PdfViewerModal.vue";
+import { useTheme } from "@/composables/useTheme";
 
 const auth = useAuthStore();
+const route = useRoute();
 const router = useRouter();
+const { isDark, toggleTheme } = useTheme();
 
 const nik = ref("");
 const password = ref("");
@@ -214,6 +404,262 @@ const tahun = new Date().getFullYear();
 
 const nikInput = ref<HTMLInputElement | null>(null);
 const passwordInput = ref<HTMLInputElement | null>(null);
+const panduanVideoUrl = ref("");
+const panduanManualUrl = ref("");
+const panduanManualTipe = ref<"link" | "pdf">("link");
+const panduanManualNama = ref("User Manual SIP");
+const pdfViewerOpen = ref(false);
+
+async function muatPanduanPublik() {
+  try {
+    const { data } = await api.get("/public/panduan");
+    const d = data?.data;
+    if (d?.video_tutorial?.tersedia && d.video_tutorial.url) {
+      panduanVideoUrl.value = String(d.video_tutorial.url);
+    }
+    if (d?.user_manual?.tersedia && d.user_manual.url) {
+      panduanManualUrl.value = String(d.user_manual.url);
+      panduanManualTipe.value = d.user_manual.tipe === "pdf" ? "pdf" : "link";
+      panduanManualNama.value = String(d.user_manual.file_nama || d.user_manual.judul || "User Manual SIP");
+    }
+  } catch {
+    /* abaikan jika panduan belum tersedia */
+  }
+}
+
+onMounted(() => {
+  void muatPanduanPublik();
+});
+
+// Tahap 2: verifikasi foto wajah saat login
+const tahap = ref<"kredensial" | "verifikasi">("kredensial");
+const loginToken = ref("");
+const nikVerif = ref("");
+const namaVerif = ref("");
+const retensiHari = ref(90);
+const setujuFoto = ref(false);
+const menyimpanVerif = ref(false);
+const kameraStatus = ref<"memuat" | "aktif" | "tidak_ada" | "ditolak" | "galat">("memuat");
+const alasanKameraGagal = ref("");
+const videoEl = ref<HTMLVideoElement | null>(null);
+let mediaStream: MediaStream | null = null;
+
+const judulKameraGagal = computed(() => {
+  if (kameraStatus.value === "ditolak") return "Izin kamera ditolak";
+  if (kameraStatus.value === "tidak_ada") return "Kamera tidak tersedia";
+  return "Kamera tidak dapat dibuka";
+});
+
+const bolehLewati = computed(
+  () => kameraStatus.value === "tidak_ada" || kameraStatus.value === "galat"
+);
+
+const pesanKameraGagal = computed(
+  () =>
+    alasanKameraGagal.value ||
+    "Jika Anda menggunakan PC/komputer tanpa webcam, klik tombol Lewati di bawah untuk tetap masuk."
+);
+
+function matikanKamera() {
+  if (mediaStream) {
+    for (const t of mediaStream.getTracks()) t.stop();
+    mediaStream = null;
+  }
+  if (videoEl.value) {
+    videoEl.value.srcObject = null;
+  }
+}
+
+async function nyalakanKamera() {
+  matikanKamera();
+  kameraStatus.value = "memuat";
+  alasanKameraGagal.value = "";
+
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    kameraStatus.value = "tidak_ada";
+    alasanKameraGagal.value =
+      typeof window !== "undefined" && !window.isSecureContext
+        ? "Browser membatasi akses kamera pada koneksi non-HTTPS. Anda dapat melanjutkan dengan tombol Lewati."
+        : "Perangkat/browser ini tidak mendukung kamera. Gunakan tombol Lewati untuk tetap masuk.";
+    return;
+  }
+
+  // Cek apakah perangkat benar-benar memiliki kamera sebelum meminta izin.
+  if (typeof navigator.mediaDevices.enumerateDevices === "function") {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      if (devices.length > 0 && !devices.some((d) => d.kind === "videoinput")) {
+        kameraStatus.value = "tidak_ada";
+        alasanKameraGagal.value =
+          "Webcam/kamera tidak terdeteksi di perangkat ini. Klik Lewati untuk tetap masuk.";
+        return;
+      }
+    } catch {
+      // Lanjutkan ke getUserMedia bila enumerateDevices dibatasi browser.
+    }
+  }
+
+  try {
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { exact: "user" }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+    } catch (frontErr: any) {
+      const n = String(frontErr?.name || "");
+      if (n !== "OverconstrainedError" && n !== "ConstraintNotSatisfiedError") throw frontErr;
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "user" }, width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+    }
+    // Pastikan pengguna masih di tahap verifikasi (belum menekan Ganti akun).
+    if (tahap.value !== "verifikasi") {
+      for (const t of stream.getTracks()) t.stop();
+      return;
+    }
+    mediaStream = stream;
+    kameraStatus.value = "aktif";
+    await nextTick();
+    if (videoEl.value) {
+      videoEl.value.srcObject = stream;
+      await videoEl.value.play().catch(() => {});
+    }
+  } catch (err: any) {
+    const namaErr = String(err?.name || "");
+    if (namaErr === "NotAllowedError" || namaErr === "PermissionDeniedError") {
+      kameraStatus.value = "ditolak";
+      alasanKameraGagal.value =
+        "Perangkat ini memiliki kamera. Izinkan akses kamera pada browser Anda, lalu klik Coba Aktifkan Kamera.";
+    } else if (namaErr === "NotFoundError" || namaErr === "DevicesNotFoundError") {
+      kameraStatus.value = "tidak_ada";
+      alasanKameraGagal.value =
+        "Webcam/kamera tidak terdeteksi di perangkat ini. Klik Lewati untuk tetap masuk.";
+    } else {
+      kameraStatus.value = "galat";
+      alasanKameraGagal.value =
+        "Kamera sedang dipakai aplikasi lain atau tidak merespons. Coba lagi atau klik Lewati.";
+    }
+  }
+}
+
+function tangkapFrameKompres(): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const video = videoEl.value;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      reject(new Error("Tampilan kamera belum siap, tunggu sebentar lalu coba lagi."));
+      return;
+    }
+    const maxSisi = 480;
+    const rasio = Math.min(1, maxSisi / Math.max(video.videoWidth, video.videoHeight));
+    const w = Math.max(1, Math.round(video.videoWidth * rasio));
+    const h = Math.max(1, Math.round(video.videoHeight * rasio));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      reject(new Error("Gagal memproses gambar kamera."));
+      return;
+    }
+    ctx.drawImage(video, 0, 0, w, h);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) reject(new Error("Gagal mengonversi foto wajah."));
+        else resolve(blob);
+      },
+      "image/jpeg",
+      0.68
+    );
+  });
+}
+
+function arahkanSetelahLogin() {
+  const raw = route.query.redirect;
+  const tujuan =
+    typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//") ? raw : null;
+  router.push(tujuan || { name: "dashboard" });
+}
+
+function kembaliKeKredensial() {
+  matikanKamera();
+  tahap.value = "kredensial";
+  loginToken.value = "";
+  setujuFoto.value = false;
+  gagal.value = false;
+  galat.value = "";
+}
+
+async function ambilFotoDanMasuk() {
+  if (menyimpanVerif.value) return;
+  if (!setujuFoto.value) {
+    gagal.value = true;
+    galat.value = "Centang persetujuan pengambilan foto terlebih dahulu.";
+    triggerShake();
+    return;
+  }
+  menyimpanVerif.value = true;
+  gagal.value = false;
+  galat.value = "";
+  try {
+    const blob = await tangkapFrameKompres();
+    await auth.selesaikanVerifikasiLogin({
+      login_token: loginToken.value,
+      mode: "foto",
+      consent: true,
+      foto: blob,
+    });
+    matikanKamera();
+    arahkanSetelahLogin();
+  } catch (err) {
+    gagal.value = true;
+    galat.value = pesanError(err);
+    triggerShake();
+  } finally {
+    menyimpanVerif.value = false;
+  }
+}
+
+async function lewatiKameraDanMasuk() {
+  if (menyimpanVerif.value || !bolehLewati.value) return;
+  menyimpanVerif.value = true;
+  gagal.value = false;
+  galat.value = "";
+  const statusLewati =
+    kameraStatus.value === "ditolak"
+      ? "dilewati_izin_ditolak"
+      : kameraStatus.value === "aktif"
+        ? "dilewati_pengguna"
+        : "dilewati_tanpa_kamera";
+  const alasanLewati =
+    kameraStatus.value === "ditolak"
+      ? "Izin kamera ditolak oleh browser"
+      : kameraStatus.value === "aktif"
+        ? "Dilewati pengguna (opsi tanpa kamera / PC)"
+        : alasanKameraGagal.value || "Perangkat tanpa kamera / webcam";
+  try {
+    await auth.selesaikanVerifikasiLogin({
+      login_token: loginToken.value,
+      mode: "lewati",
+      consent: setujuFoto.value,
+      status_lewati: statusLewati,
+      alasan_lewati: alasanLewati,
+    });
+    matikanKamera();
+    arahkanSetelahLogin();
+  } catch (err) {
+    gagal.value = true;
+    galat.value = pesanError(err);
+    triggerShake();
+  } finally {
+    menyimpanVerif.value = false;
+  }
+}
+
+onUnmounted(() => {
+  matikanKamera();
+});
 
 function triggerShake() {
   shaking.value = false;
@@ -307,8 +753,15 @@ async function kirim() {
   galat.value = "";
 
   try {
-    await auth.login(nik.value.trim(), password.value);
-    router.push({ name: "dashboard" });
+    const res = await auth.mulaiLogin(nik.value.trim(), password.value);
+    loginToken.value = res.login_token;
+    nikVerif.value = res.user?.nik || nik.value.trim();
+    namaVerif.value = formatNama(res.user?.nama || "") || res.user?.nama || nikVerif.value;
+    retensiHari.value = Number(res.retensi_hari) || 90;
+    setujuFoto.value = false;
+    tahap.value = "verifikasi";
+    await nextTick();
+    void nyalakanKamera();
   } catch (err) {
     gagal.value = true;
     galat.value = pesanError(err);
@@ -322,16 +775,17 @@ async function kirim() {
 <style scoped>
 .login-page {
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
   min-height: 100dvh;
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 16px;
+  padding: 56px 16px;
+  padding-top: calc(56px + env(safe-area-inset-top));
   padding-left: calc(16px + env(safe-area-inset-left));
   padding-right: calc(16px + env(safe-area-inset-right));
-  padding-bottom: calc(28px + env(safe-area-inset-bottom));
+  padding-bottom: calc(56px + env(safe-area-inset-bottom));
   background: linear-gradient(140deg, #f3f1ec 0%, #edf1f7 55%, #f5f2eb 100%);
 }
 
@@ -395,11 +849,17 @@ async function kirim() {
   100% { transform: translate(75px, -55px) scale(1.15); }
 }
 
-.login-shell {
+.login-stage {
   position: relative;
   z-index: 1;
   width: 100%;
   max-width: 880px;
+}
+
+.login-shell {
+  position: relative;
+  z-index: 1;
+  width: 100%;
   display: grid;
   grid-template-columns: 1fr 1.05fr;
   background: transparent;
@@ -485,24 +945,22 @@ async function kirim() {
 }
 
 .brand-logo-box {
-  width: 54px;
-  height: 54px;
-  border-radius: 14px;
-  background: #ffffff;
-  padding: 5px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  width: 52px;
+  height: 52px;
+  background: transparent;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  overflow: hidden;
 }
 
 .brand-logo-img {
-  width: 44px;
-  height: 44px;
+  width: 50px;
+  height: 50px;
   object-fit: contain;
   display: block;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
 }
 
 .brand-copy {
@@ -511,19 +969,19 @@ async function kirim() {
 
 .brand-org {
   margin: 0;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: rgba(125, 211, 252, 0.9);
 }
 
 .brand-app {
-  margin: 2px 0 0;
-  font-size: 19px;
+  margin: 3px 0 0;
+  font-size: 18px;
   font-weight: 800;
   color: #ffffff;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .brand-desc {
@@ -778,6 +1236,32 @@ async function kirim() {
   font-size: 12px;
 }
 
+.hint-panduan {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-default);
+}
+
+.hint-link {
+  color: var(--brand-primary);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hint-link:hover {
+  opacity: 0.85;
+}
+
+.hint-link-btn {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .fade-slide-enter-active,
 .fade-slide-leave-active {
   transition: opacity var(--transition-fast), transform var(--transition-fast);
@@ -789,8 +1273,186 @@ async function kirim() {
   transform: translateY(-4px);
 }
 
+/* Tahap 2: Verifikasi Wajah */
+.verif-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.verif-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.verif-back {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.verif-back:hover:not(:disabled) {
+  color: var(--brand-primary);
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+}
+
+.cam-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 250px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0f172a;
+  border: 1px solid var(--border-default);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cam-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  display: block;
+}
+
+.cam-guide {
+  position: absolute;
+  width: 126px;
+  height: 158px;
+  border-radius: 999px;
+  border: 2px dashed rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.24);
+  pointer-events: none;
+}
+
+.cam-placeholder {
+  padding: 18px 16px;
+  text-align: center;
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.cam-placeholder strong {
+  font-size: 14px;
+  color: #ffffff;
+}
+
+.cam-placeholder.is-warn {
+  color: #cbd5e1;
+}
+
+.cam-retry-btn {
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cam-retry-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.consent-box {
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.consent-info {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-muted);
+}
+
+.consent-info strong {
+  color: var(--text-primary);
+}
+
+.consent-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.consent-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--brand-primary);
+  flex-shrink: 0;
+}
+
+.verif-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skip-btn {
+  width: 100%;
+  min-height: 40px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.skip-btn:hover:not(:disabled) {
+  background: var(--bg-surface);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+.skip-btn.is-disabled-cam,
+.skip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 /* Tablet range: single spacious card */
 @media (max-width: 879px) {
+  .login-stage {
+    max-width: 460px;
+  }
+
   .login-shell {
     max-width: 460px;
     grid-template-columns: 1fr;
@@ -814,7 +1476,7 @@ async function kirim() {
 /* Phone breakpoint */
 @media (max-width: 480px) {
   .login-page {
-    padding: 20px 14px calc(24px + env(safe-area-inset-bottom));
+    padding: calc(56px + env(safe-area-inset-top)) 14px calc(56px + env(safe-area-inset-bottom));
     align-items: center;
   }
 
@@ -823,15 +1485,14 @@ async function kirim() {
   }
 
   .brand-logo-box {
-    width: 46px;
-    height: 46px;
-    border-radius: 12px;
-    padding: 4px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
   }
 
   .brand-logo-img {
-    width: 38px;
-    height: 38px;
+    width: 42px;
+    height: 42px;
   }
 
   .brand-app {
@@ -873,5 +1534,81 @@ async function kirim() {
     0 28px 64px -16px rgba(0, 0, 0, 0.65),
     0 10px 24px -8px rgba(0, 0, 0, 0.45),
     0 0 0 1px rgba(148, 163, 184, 0.16);
+}
+
+.login-controls {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.12);
+}
+
+@media (max-height: 620px) {
+  .login-controls {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    display: flex;
+    width: fit-content;
+    margin: 12px auto 0;
+  }
+}
+
+.login-ctrl-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-default);
+}
+
+.login-controls .login-ctrl-btn {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+}
+
+.login-controls .login-ctrl-btn .fs-aa {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.login-controls .login-ctrl-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--brand-primary);
+}
+
+.login-controls .login-ctrl-btn:active {
+  transform: scale(0.95);
+}
+
+.login-controls .login-ctrl-btn:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
+}
+
+:root[data-theme="dark"] .login-controls {
+  background: rgba(15, 27, 46, 0.78);
+  border-color: rgba(148, 163, 184, 0.18);
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.45);
 }
 </style>

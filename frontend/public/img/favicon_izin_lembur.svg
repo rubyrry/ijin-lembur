@@ -1,37 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 88 88">
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
   <defs>
-    <clipPath id="fav-hdr-clip">
-      <path d="M10 29 C10 22.9 14.9 18 21 18 L67 18 C73.1 18 78 22.9 78 29 L78 36 L10 36 Z" />
-    </clipPath>
+    <linearGradient id="sip-head" x1="10" y1="10" x2="54" y2="23" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1D4ED8"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="sip-chk" x1="39" y1="56" x2="61" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#059669"/>
+      <stop offset="1" stop-color="#16A34A"/>
+    </linearGradient>
   </defs>
-  <!-- Body kalender -->
-  <rect x="10" y="18" width="68" height="64" rx="11" fill="#EDF4FB" />
-  <!-- Header kalender -->
-  <path d="M10 29 C10 22.9 14.9 18 21 18 L67 18 C73.1 18 78 22.9 78 29 L78 36 L10 36 Z" fill="#134471" />
-  <!-- Cincin U rapat (V1B) -->
-  <g clip-path="url(#fav-hdr-clip)">
-    <path d="M 22.6 17.5 L 22.6 23.6 A 4.4 4.4 0 0 0 31.4 23.6 L 31.4 17.5" fill="#0D2D4E" stroke="#0D2D4E" stroke-width="6.2" stroke-linejoin="round" />
-    <path d="M 22.6 17.5 L 22.6 23.6 A 4.4 4.4 0 0 0 31.4 23.6 L 31.4 17.5" fill="none" stroke="#8AB8E6" stroke-width="2.4" stroke-linecap="butt" />
-    <path d="M 56.6 17.5 L 56.6 23.6 A 4.4 4.4 0 0 0 65.4 23.6 L 65.4 17.5" fill="#0D2D4E" stroke="#0D2D4E" stroke-width="6.2" stroke-linejoin="round" />
-    <path d="M 56.6 17.5 L 56.6 23.6 A 4.4 4.4 0 0 0 65.4 23.6 L 65.4 17.5" fill="none" stroke="#8AB8E6" stroke-width="2.4" stroke-linecap="butt" />
+  <!-- Kartu utama tepat di tengah (32, 32) -->
+  <g>
+    <rect x="10" y="10" width="44" height="44" rx="11" fill="#F0F9FF"/>
+    <path d="M10 21C10 14.9249 14.9249 10 21 10H43C49.0751 10 54 14.9249 54 21V23H10V21Z" fill="url(#sip-head)"/>
+    <rect x="10" y="10" width="44" height="44" rx="11" stroke="#1E3A8A" stroke-width="2.4"/>
+    <circle cx="17.5" cy="16.5" r="1.8" fill="#BAE6FD"/>
+    <circle cx="23.8" cy="16.5" r="1.8" fill="#BAE6FD"/>
+    <path fill="#0F2747" fill-rule="evenodd" d="M27.96 35.03C27.96 35.75 27.76 36.38 27.38 36.91C26.99 37.45 26.45 37.84 25.75 38.11C25.06 38.37 24.22 38.5 23.24 38.5C22.11 38.5 21.07 38.31 20.12 37.92L20.12 34.95C20.58 35.28 21.08 35.55 21.63 35.76C22.18 35.96 22.69 36.06 23.16 36.06C23.52 36.06 23.8 36 24 35.87C24.19 35.74 24.29 35.55 24.29 35.31C24.29 35.13 24.24 34.97 24.14 34.84C24.05 34.71 23.9 34.58 23.7 34.47C23.5 34.35 23.13 34.19 22.59 33.99C20.84 33.32 19.97 32.23 19.97 30.73C19.97 29.69 20.37 28.85 21.17 28.22C21.96 27.59 23.03 27.28 24.38 27.28C24.75 27.28 25.1 27.29 25.42 27.32C25.74 27.35 26.03 27.39 26.29 27.44C26.55 27.48 26.91 27.57 27.38 27.69L27.38 30.45C26.47 29.96 25.57 29.71 24.69 29.71C24.32 29.71 24.03 29.77 23.81 29.91C23.59 30.05 23.47 30.23 23.47 30.47C23.47 30.7 23.56 30.88 23.74 31.03C23.92 31.18 24.3 31.38 24.87 31.61C25.99 32.07 26.79 32.56 27.26 33.1C27.72 33.64 27.96 34.28 27.96 35.03ZM29.92 38.31L29.92 27.46L33.19 27.46L33.19 38.31ZM44.03 31.04C44.03 31.78 43.84 32.44 43.47 33.01C43.09 33.59 42.55 34.03 41.86 34.35C41.16 34.66 40.35 34.82 39.43 34.82L38.43 34.82L38.43 38.31L35.16 38.31L35.16 27.46L39.61 27.46C41.14 27.46 42.26 27.75 42.97 28.33C43.67 28.91 44.03 29.81 44.03 31.04ZM40.57 31.15C40.57 30.71 40.44 30.37 40.18 30.14C39.93 29.92 39.55 29.8 39.05 29.8L38.43 29.8L38.43 32.48L39.16 32.48C40.1 32.48 40.57 32.04 40.57 31.15Z"/>
+    <rect x="16.5" y="45" width="13" height="2.8" rx="1.4" fill="#7DD3FC"/>
   </g>
-  <rect x="24.4" y="9.5" width="5.2" height="15.2" rx="2.6" fill="#134471" />
-  <rect x="58.4" y="9.5" width="5.2" height="15.2" rx="2.6" fill="#134471" />
-  <!-- Grid tanggal -->
-  <rect x="33" y="42" width="10" height="10" rx="1.6" fill="#154572" />
-  <rect x="47" y="42" width="10" height="10" rx="1.6" fill="#154572" />
-  <rect x="61" y="42" width="10" height="10" rx="1.6" fill="#4A90E2" />
-  <rect x="19" y="56" width="10" height="10" rx="1.6" fill="#154572" />
-  <rect x="33" y="56" width="10" height="10" rx="1.6" fill="#4A90E2" />
-  <rect x="47" y="56" width="10" height="10" rx="1.6" fill="#4A90E2" />
-  <rect x="19" y="69" width="10" height="9" rx="1.6" fill="#4A90E2" />
-  <rect x="33" y="69" width="10" height="9" rx="1.6" fill="#4A90E2" />
-  <!-- Badge jam + centang -->
-  <circle cx="67" cy="68" r="24" fill="#FFFFFF" />
-  <circle cx="67" cy="68" r="19.5" fill="#4A90E2" stroke="#123A61" stroke-width="4.2" />
-  <line x1="67" y1="51.5" x2="67" y2="55.5" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
-  <line x1="67" y1="80.5" x2="67" y2="84.5" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
-  <line x1="50.5" y1="68" x2="54.5" y2="68" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
-  <line x1="79.5" y1="68" x2="83.5" y2="68" stroke="#123A61" stroke-width="2.6" stroke-linecap="round" />
-  <path d="M59.5 68.5 L64.8 73.6 L75.5 62.5" fill="none" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Lingkaran centang (isi #F0F9FF, ring hijau terbuka di kanan atas) -->
+  <circle cx="49" cy="48" r="10" fill="#F0F9FF"/>
+  <path d="M57.8 43.3A10 10 0 1 1 53.7 39.2" stroke="url(#sip-chk)" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Centang meruncing menembus celah lingkaran -->
+  <path d="M42.8 47.2C45.0 48.3 46.8 50.0 47.9 51.6C50.4 46.4 54.6 41.3 60.8 37.5C61.2 37.3 61.4 37.7 61.1 38.1C56.1 42.6 52.3 47.8 49.6 53.8C49.1 54.8 47.9 54.9 47.3 53.9C46.0 51.7 44.4 49.6 42.5 47.8C42.2 47.5 42.4 47.0 42.8 47.2Z" fill="url(#sip-chk)"/>
 </svg>

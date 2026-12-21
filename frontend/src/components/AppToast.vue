@@ -74,7 +74,7 @@ function iconFor(type: ToastType): string {
   z-index: 200;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
   pointer-events: none;
 }
@@ -83,6 +83,7 @@ function iconFor(type: ToastType): string {
   .toast-region {
     top: 76px;
     right: 24px;
+    left: 24px;
   }
 }
 

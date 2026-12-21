@@ -13,6 +13,24 @@
     </div>
 
     <template v-else>
+      <div v-if="daftar.length > 0" class="notif-toolbar">
+        <span class="notif-toolbar-info">
+          {{ jumlahBelumDibaca > 0 ? `${jumlahBelumDibaca} belum dibaca` : "Semua notifikasi sudah dibaca" }}
+        </span>
+        <button
+          v-if="jumlahBelumDibaca > 0"
+          type="button"
+          class="btn-baca-semua"
+          @click="bacaSemua"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 7 17l-5-5" />
+            <path d="m22 10-7.5 7.5L13 16" />
+          </svg>
+          <span>Tandai sudah dibaca</span>
+        </button>
+      </div>
+
       <button
         v-for="n in daftar"
         :key="n.id"
@@ -63,12 +81,14 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
+import { useToast } from "@/composables/useToast";
 import { pesanError } from "@/api/axios";
 import Icon from "@/components/Icons.vue";
 import { formatNama } from "@/utils/periode";
 
 const auth = useAuthStore();
 const router = useRouter();
+const toast = useToast();
 
 const memuat = ref(false);
 const galat = ref("");
@@ -78,6 +98,13 @@ const items = computed<any[]>(() => auth.notifikasi?.items || []);
 const daftar = computed(() =>
   items.value.map((n) => ({ ...n, baru: !auth.notifDibaca.includes(String(n.id)) }))
 );
+const jumlahBelumDibaca = computed(() => daftar.value.filter((n) => n.baru).length);
+
+function bacaSemua() {
+  if (jumlahBelumDibaca.value === 0) return;
+  auth.tandaiSemuaNotifDibaca();
+  toast.success("Semua notifikasi ditandai sudah dibaca.", 2800);
+}
 
 function adalahAutoAcc(n: any) {
   return (
@@ -217,3 +244,41 @@ onUnmounted(() => {
   if (timer) window.clearInterval(timer);
 });
 </script>
+
+<style scoped>
+.notif-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.notif-toolbar-info {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.btn-baca-semua {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--brand-soft-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.btn-baca-semua:hover {
+  background: var(--brand-soft);
+  border-color: var(--brand-primary);
+}
+</style>

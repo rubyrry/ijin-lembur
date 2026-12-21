@@ -12,15 +12,15 @@
           <span class="sb-logo-frame">
             <img
               src="/img/logo_izin_lembur.svg"
-              alt="Logo Izin &amp; Lembur"
+              alt="Logo SIP"
               width="31"
               height="31"
               class="sb-logo-img"
             />
           </span>
           <span v-show="!collapsed" class="sb-brand-text">
-            <strong>Izin &amp; Lembur</strong>
-            <small>Kencana HRIS</small>
+            <strong>SIP</strong>
+            <small>Sistem Izin Pegawai</small>
           </span>
         </router-link>
 
@@ -80,15 +80,19 @@
           v-if="punyaApproval"
           :to="tujuanPersetujuan"
           class="sb-link"
-          :class="{ 'is-active': isApprovalActive }"
-          :title="collapsed ? 'Persetujuan' : undefined"
+          :class="{ 'is-active': isApprovalActive, 'sb-link-approval-alert': perluPersetujuan > 0 && !isApprovalActive }"
+          :title="collapsed ? (perluPersetujuan > 0 ? `Persetujuan (${perluPersetujuan})` : 'Persetujuan') : undefined"
         >
-          <Icon name="shield-check" size="md" />
+          <span class="sb-icon-wrap" :class="{ 'has-approval-alert': perluPersetujuan > 0 }">
+            <Icon name="shield-check" size="md" />
+            <span v-if="perluPersetujuan > 0" class="approval-icon-wave" aria-hidden="true" />
+          </span>
           <span v-show="!collapsed" class="sb-link-text">Persetujuan</span>
           <span
             v-if="perluPersetujuan > 0"
-            class="sb-count tabular-nums"
+            class="sb-count sb-count-approval tabular-nums"
             :class="{ 'sb-count-compact': collapsed }"
+            :aria-label="`${perluPersetujuan} menunggu persetujuan`"
           >
             {{ perluPersetujuan > 99 ? "99+" : perluPersetujuan }}
           </span>
@@ -261,11 +265,12 @@
           v-if="punyaApproval"
           :to="tujuanPersetujuan"
           class="mob-link"
-          :class="{ 'is-active': isApprovalActive }"
+          :class="{ 'is-active': isApprovalActive, 'mob-link-approval-alert': perluPersetujuan > 0 && !isApprovalActive }"
         >
-          <span class="mob-icon-wrap">
+          <span class="mob-icon-wrap" :class="{ 'has-approval-alert': perluPersetujuan > 0 }">
             <Icon name="shield-check" size="md" />
-            <span v-if="perluPersetujuan > 0" class="mob-count tabular-nums">
+            <span v-if="perluPersetujuan > 0" class="approval-icon-wave" aria-hidden="true" />
+            <span v-if="perluPersetujuan > 0" class="mob-count mob-count-approval tabular-nums">
               {{ perluPersetujuan > 99 ? "99+" : perluPersetujuan }}
             </span>
           </span>
@@ -348,7 +353,7 @@ const judulHalaman = computed(() => {
     "approval-detail": "Detail Persetujuan",
     profil: "Profil Saya",
   };
-  return peta[t] || "Izin & Lembur";
+  return peta[t] || "SIP";
 });
 
 const isIzinActive = computed(() => route.name === "pengajuan-izin");
@@ -383,6 +388,10 @@ function kembali() {
   }
 }
 
+const punyaAtasan = computed(() => auth.punyaRole("atasan"));
+const punyaManager = computed(() => auth.punyaRole("manager"));
+const punyaApproval = computed(() => punyaAtasan.value || punyaManager.value);
+
 const mobActiveIndex = computed(() => {
   if (route.name === "dashboard") return 0;
   if (isIzinActive.value) return 1;
@@ -401,9 +410,6 @@ const mobIndicatorStyle = computed(() => ({
   transform: `translateX(${mobLastIndex.value * 100}%)`,
 }));
 
-const punyaAtasan = computed(() => auth.punyaRole("atasan"));
-const punyaManager = computed(() => auth.punyaRole("manager"));
-const punyaApproval = computed(() => punyaAtasan.value || punyaManager.value);
 const jumlahAtasan = computed(() => auth.dashboard?.perlu_persetujuan?.sebagai_atasan || 0);
 const jumlahManager = computed(() => auth.dashboard?.perlu_persetujuan?.sebagai_manager || 0);
 const perluPersetujuan = computed(() => jumlahAtasan.value + jumlahManager.value);
@@ -506,22 +512,20 @@ watch(
 .sb-logo-frame {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
-  background: #ffffff;
-  box-shadow: 0 2px 8px rgba(14, 37, 61, 0.28);
+  background: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  padding: 3px;
-  overflow: hidden;
+  padding: 0;
 }
 
 .sb-logo-img {
-  width: 31px;
-  height: 31px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
   display: block;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.28));
 }
 
 .sb-brand-text {
@@ -642,6 +646,91 @@ watch(
 
 .sb-count-danger {
   background: var(--danger);
+}
+
+.sb-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sb-link-approval-alert {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ffffff;
+}
+
+.sb-link-approval-alert:hover {
+  background: rgba(239, 68, 68, 0.24);
+}
+
+.sb-icon-wrap.has-approval-alert {
+  color: #fca5a5;
+}
+
+.sb-link.is-active .sb-icon-wrap.has-approval-alert {
+  color: #ffffff;
+}
+
+.approval-icon-wave {
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 2px solid rgba(239, 68, 68, 0.75);
+  pointer-events: none;
+  animation: approval-wave 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.sb-count-approval {
+  position: relative;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.45);
+}
+
+.sb-count-approval::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  border: 2px solid rgba(239, 68, 68, 0.85);
+  pointer-events: none;
+  animation: approval-badge-wave 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation-delay: 0.35s;
+}
+
+@keyframes approval-wave {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  75%,
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes approval-badge-wave {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  75%,
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .approval-icon-wave,
+  .sb-count-approval::after,
+  .mob-count-approval::after {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 .sb-count-compact {
@@ -986,6 +1075,21 @@ watch(
   }
 }
 
+/* Mobile/narrow breakpoint: pakai fixed topbar agar tidak hilang saat View Transition di HP yang sudah di-scroll */
+@media (max-width: 768px) {
+  .topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 30;
+  }
+
+  .content-scroll {
+    padding-top: 64px;
+  }
+}
+
 /* Phone breakpoint */
 @media (max-width: 767px) {
   .sidebar {
@@ -995,6 +1099,10 @@ watch(
   .topbar {
     padding: 8px 12px;
     min-height: 58px;
+  }
+
+  .content-scroll {
+    padding-top: 58px;
   }
 
   .topbar-sub,
@@ -1096,6 +1204,10 @@ watch(
     transform: translateY(-1px);
   }
 
+  .mob-link-approval-alert {
+    color: #dc2626;
+  }
+
   .mob-count {
     position: absolute;
     top: -6px;
@@ -1110,6 +1222,25 @@ watch(
     font-weight: 800;
     line-height: 16px;
     text-align: center;
+  }
+
+  .mob-count-approval {
+    background: #ef4444;
+    min-width: 18px;
+    height: 18px;
+    line-height: 18px;
+    box-shadow: 0 2px 6px rgba(239, 68, 68, 0.45);
+  }
+
+  .mob-count-approval::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 999px;
+    border: 2px solid rgba(239, 68, 68, 0.85);
+    pointer-events: none;
+    animation: approval-badge-wave 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    animation-delay: 0.35s;
   }
 }
 

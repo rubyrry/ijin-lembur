@@ -18,6 +18,12 @@ const router = createRouter({
       meta: { publik: true },
     },
     {
+      path: "/cek/izin/:token",
+      name: "public-tracking-izin",
+      component: () => import("@/views/public/PublicIzinTrackingView.vue"),
+      meta: { publik: true },
+    },
+    {
       path: "/",
       component: () => import("@/layouts/MobileLayout.vue"),
       children: [
@@ -80,19 +86,26 @@ const router = createRouter({
   ],
 });
 
+function tujuanAman(raw: unknown): string | null {
+  return typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//") ? raw : null;
+}
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
   if (to.meta.publik) {
-    if (auth.sudahLogin && to.name === "login") return { name: "dashboard" };
+    if (auth.sudahLogin && to.name === "login") {
+      return tujuanAman(to.query.redirect) || { name: "dashboard" };
+    }
     return true;
   }
-  if (!auth.sudahLogin) return { name: "login" };
+  const redirectQuery = to.fullPath && to.fullPath !== "/" ? { redirect: to.fullPath } : undefined;
+  if (!auth.sudahLogin) return { name: "login", query: redirectQuery };
   if (!auth.profil) {
     try {
       await auth.muatProfil();
     } catch {
       auth.logout();
-      return { name: "login" };
+      return { name: "login", query: redirectQuery };
     }
   }
   // Halaman approval hanya untuk role yang sesuai (atasan/manager).

@@ -214,12 +214,19 @@
             <span>
               {{ teksTanggalRincian(r) }}<template v-if="teksJamRincian(r)"> · {{ teksJamRincian(r) }}</template>
             </span>
-            <span
-              v-if="jenis === 'lembur'"
-              class="badge badge-rincian"
-              :class="r.panggilan ? 'badge-menunggu' : 'badge-netral'"
-            >
-              {{ r.panggilan ? "Panggilan" : "Biasa" }}
+            <span v-if="jenis === 'lembur'" class="badge-group">
+              <span
+                class="badge badge-rincian"
+                :class="r.panggilan ? 'badge-menunggu' : 'badge-netral'"
+              >
+                {{ r.panggilan ? "Panggilan" : "Biasa" }}
+              </span>
+              <span
+                v-if="r.hari_libur"
+                class="badge badge-rincian badge-info"
+              >
+                Lembur Hari Libur
+              </span>
             </span>
             <span v-if="r.keterangan">· {{ r.keterangan }}</span>
           </div>
@@ -248,7 +255,7 @@
           <ul style="margin: 6px 0 0 18px; padding: 0; font-size: 13px">
             <li v-for="(item, idx) in izinLain" :key="`${item.nik}-${item.referensi}-${idx}`">
               <strong>{{ formatNama(item.nama) || item.nik }}</strong> ({{ item.nik }}) —
-              {{ item.jenis_izin }} tgl {{ item.tanggal }}
+              {{ item.jenis_izin }} tanggal {{ item.tanggal }}
               (<code>{{ item.referensi }}</code> · {{ item.status_label }})
             </li>
           </ul>
@@ -278,6 +285,10 @@
           </div>
           <template v-if="modeTolak">
             <div class="judul-bagian" style="margin-top: 0">Alasan Penolakan</div>
+            <div v-if="dasarAturanTolak" class="notif notif-info" style="margin-bottom: 10px; font-size: 12.5px; line-height: 1.45">
+              <strong>{{ dasarAturanTolak.judul }}</strong> ({{ dasarAturanTolak.pasal }})<br />
+              {{ dasarAturanTolak.ringkasan }}
+            </div>
             <label class="pilih-item" :class="{ terpilih: alasan === '1' }">
               <input v-model="alasan" type="radio" value="1" />
               <span class="nama">Tidak Sesuai</span>
@@ -431,6 +442,7 @@ import api, { pesanError } from "@/api/axios";
 import StatusBadge from "@/components/StatusBadge.vue";
 import Icon from "@/components/Icons.vue";
 import { useToast } from "@/composables/useToast";
+import { useActionModal } from "@/composables/useActionModal";
 import { usePratinjauLampiran } from "@/composables/usePratinjauLampiran";
 import {
   buatUrlWhatsapp,
@@ -445,15 +457,20 @@ import {
   formatTanggalDMY,
   formatTanggalHariDMY,
 } from "@/utils/periode";
+import { dasarAturanPenolakan } from "@/utils/aturanIzin";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const toast = useToast();
+const actionModal = useActionModal();
 
 const peran = computed(() => String(route.params.peran || "atasan"));
 const jenis = computed(() => String(route.params.jenis || "ijin"));
 const tiket = computed(() => String(route.params.tiket || ""));
+const dasarAturanTolak = computed(() =>
+  jenis.value === "ijin" ? dasarAturanPenolakan(data.value?.pj_ji_id, data.value?.jenis_ijin) : null
+);
 
 const data = ref<any>(null);
 const memuat = ref(false);
@@ -488,12 +505,11 @@ const hrdUbah = computed(() => {
   if (!d) return null;
   const pada = jenis.value === "ijin" ? d.pj_hrd_ubah_pada : d.pl_hrd_ubah_pada;
   if (!pada) return null;
-  const by = String((jenis.value === "ijin" ? d.pj_hrd_ubah_by : d.pl_hrd_ubah_by) || "").trim();
   const ringkasan = String((jenis.value === "ijin" ? d.pj_hrd_ubah_ringkasan : d.pl_hrd_ubah_ringkasan) || "")
     .trim()
     .replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3/$2/$1");
   return {
-    oleh: by && !/^hrd$/i.test(by) ? formatNama(by) : "HRD",
+    oleh: "HRD",
     pada: formatWaktuPada(pada),
     ringkasan,
   };
@@ -950,6 +966,12 @@ function buatTautanWaBerikutnya(jumlahKaryawan?: number): string {
     alasan: String(d.pj_alasan || "").trim(),
     jumlahKaryawan: jumlahKaryawan || jumlahDisetujuiTahap.value || daftar.value.length,
     adaLampiran: daftarLampiran.value.length > 0,
+    panggilan:
+      jenis.value === "lembur" &&
+      daftar.value.some((k: any) => (k.rincian || []).some((r: any) => Boolean(r.panggilan))),
+    hariLibur:
+      jenis.value === "lembur" &&
+      daftar.value.some((k: any) => (k.rincian || []).some((r: any) => Boolean(r.hari_libur))),
   });
 }
 
@@ -1000,13 +1022,31 @@ async function kirim(aksi: "setuju" | "tolak") {
     modeTolak.value = false;
     catatan.value = "";
     if (akanBukaWa && urlWaSiap) {
-      window.open(urlWaSiap, "_blank", "noopener");
+      actionModal.tampilkan({
+        variant: "success",
+        judul: "Persetujuan Berhasil Disimpan",
+        tiket: tiket.value,
+        pesan: teksSukses,
+        waUrl: urlWaSiap,
+        countdownDetik: 3,
+      });
+    } else if (aksi === "tolak") {
+      actionModal.tampilkan({
+        variant: "danger",
+        judul: "Pengajuan Ditolak",
+        tiket: tiket.value,
+        pesan: teksSukses,
+        autoCloseMs: 2200,
+      });
+    } else {
+      actionModal.tampilkan({
+        variant: "success",
+        judul: "Pengajuan Disetujui",
+        tiket: tiket.value,
+        pesan: teksSukses,
+        autoCloseMs: 2200,
+      });
     }
-    toast.success(
-      teksSukses,
-      urlWaSiap ? 6000 : 4500,
-      urlWaSiap ? [{ label: "Buka WhatsApp", href: urlWaSiap }] : undefined
-    );
     await muat();
     await Promise.allSettled([auth.muatNotifikasi(), auth.muatDashboard()]);
   } catch (err: any) {

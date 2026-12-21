@@ -516,7 +516,7 @@ function terapkanQuery() {
   }
   filter.value = {
     status: String(route.query.status || ""),
-    kode: String(route.query.kode || ""),
+    kode: String(route.query.kode || "") as FilterState["kode"],
     dari: String(route.query.dari || ""),
     sampai: String(route.query.sampai || ""),
   };

@@ -72,6 +72,8 @@ export interface PesanWaInput {
   alasan?: string;
   jumlahKaryawan?: number;
   adaLampiran?: boolean;
+  panggilan?: boolean;
+  hariLibur?: boolean;
 }
 
 export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string {
@@ -105,8 +107,20 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
   const penerus = formatNama(input.diteruskanOlehNama);
 
   const blokTiket = input.adaLampiran
-    ? `Nomor Tiket: ${input.tiket}.\nLampiran sudah terunggah di aplikasi.`
-    : `Nomor Tiket: ${input.tiket}.`;
+    ? `Nomor Tiket: ${input.tiket}\nLampiran sudah terunggah di aplikasi.`
+    : `Nomor Tiket: ${input.tiket}`;
+
+  const tautan = buatTautanApproval(input);
+  const blokTautan = tautan ? `Tautan persetujuan:\n${tautan}` : "";
+
+  const labelLembur =
+    input.panggilan && input.hariLibur
+      ? "lembur panggilan & hari libur"
+      : input.panggilan
+        ? "lembur panggilan"
+        : input.hariLibur
+          ? "lembur hari libur"
+          : "lembur";
 
   // Template khusus penerusan dari Atasan ke Manager setelah Atasan menyetujui.
   if (penerus) {
@@ -125,7 +139,7 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
     } else {
       const uraian = String(input.rincian || input.alasan || "").trim();
       const bagianUraian = uraian ? ` dengan uraian pekerjaan "${uraian}"` : "";
-      kalimatAtasan = `Sebagai atasan langsung, saya, ${penerus}, telah meninjau dan menyetujui pengajuan lembur${bagianTipe} atas nama ${pengaju}, pada tanggal ${tanggalFormatted}${bagianUraian}.`;
+      kalimatAtasan = `Sebagai atasan langsung, saya, ${penerus}, telah meninjau dan menyetujui pengajuan ${labelLembur}${bagianTipe} atas nama ${pengaju}, pada tanggal ${tanggalFormatted}${bagianUraian}.`;
     }
 
     return [
@@ -133,9 +147,12 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
       kalimatAtasan,
       `Selanjutnya, pengajuan ini saya teruskan kepada ${panggilanPenutup} untuk ditinjau dan mendapatkan persetujuan pada tahap berikutnya.`,
       blokTiket,
-      `Mohon kesediaan ${panggilanPenutup} untuk meninjau dan menyetujui pengajuan ${jenisLower} tersebut melalui aplikasi Izin & Lembur.`,
+      blokTautan,
+      `Mohon kesediaan ${panggilanPenutup} untuk meninjau dan menyetujui pengajuan ${jenisLower} tersebut melalui aplikasi SIP (Sistem Izin Pegawai).`,
       "Terima kasih.",
-    ].join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
 
   let kalimatPengajuan: string;
@@ -153,16 +170,32 @@ export function buatTeksWhatsapp(input: PesanWaInput, date = new Date()): string
   } else {
     const uraian = String(input.rincian || input.alasan || "").trim();
     const bagianUraian = uraian ? `, dengan uraian pekerjaan "${uraian}"` : "";
-    kalimatPengajuan = `Dengan ini, saya, ${pengaju}, mengajukan lembur${bagianTipe} pada tanggal ${tanggalFormatted}${bagianUraian}.`;
+    kalimatPengajuan = `Dengan ini, saya, ${pengaju}, mengajukan ${labelLembur}${bagianTipe} pada tanggal ${tanggalFormatted}${bagianUraian}.`;
   }
 
   return [
     `${sapaan}, ${sapaanPenerima}.`,
     kalimatPengajuan,
     blokTiket,
-    `Mohon kesediaan ${panggilanPenutup} untuk meninjau dan menyetujui pengajuan ${jenisLower} ini melalui aplikasi Izin & Lembur.`,
+    blokTautan,
+    `Mohon kesediaan ${panggilanPenutup} untuk meninjau dan menyetujui pengajuan ${jenisLower} ini melalui aplikasi SIP (Sistem Izin Pegawai).`,
     "Terima kasih.",
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export function buatTautanApproval(input: PesanWaInput): string {
+  if (input.status === "menunggu_hrd") return "";
+  const tiket = encodeURIComponent(String(input.tiket || "").trim());
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, "")
+      : "";
+  if (!tiket || !origin) return "";
+  const peran = input.status === "menunggu_manager" ? "manager" : "atasan";
+  const jenisSlug = input.jenis === "Lembur" ? "lembur" : "ijin";
+  return `${origin}/approval/${peran}/${jenisSlug}/${tiket}`;
 }
 
 export function buatUrlWhatsapp(input: PesanWaInput): string {

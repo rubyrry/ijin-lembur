@@ -42,6 +42,9 @@ function terapkanTema(gelap: boolean) {
 }
 
 function titikAsal(event?: MouseEvent): { x: number; y: number } {
+  if (event && (event.clientX > 0 || event.clientY > 0)) {
+    return { x: Math.round(event.clientX), y: Math.round(event.clientY) };
+  }
   const kandidat: (Element | null | undefined)[] = [
     event?.currentTarget instanceof Element ? event.currentTarget : null,
     event?.target instanceof Element ? event.target.closest("button") : null,
@@ -56,9 +59,6 @@ function titikAsal(event?: MouseEvent): { x: number; y: number } {
         y: Math.round(rect.top + rect.height / 2),
       };
     }
-  }
-  if (event && (event.clientX > 0 || event.clientY > 0)) {
-    return { x: Math.round(event.clientX), y: Math.round(event.clientY) };
   }
   return { x: Math.round(window.innerWidth / 2), y: 32 };
 }

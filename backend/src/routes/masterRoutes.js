@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import { success, error, paginated } from '../helpers/response.js'
+import { JENIS_WAJIB_JAM, JENIS_WAJIB_JAM2, MAKS_MENIT_MENINGGALKAN } from '../helpers/aturanIzin.js'
+import { daftarBawahanRantai } from '../helpers/rantaiAtasan.js'
 import pool from '../config/database.js'
 
 const r = Router()
@@ -34,14 +36,23 @@ const KETERANGAN = [
 function spesifikasi(jenisId) {
     const pakaiJam = !TANPA_JAM.includes(jenisId)
     const pakaiJam2 = PAKAI_JAM2.includes(jenisId)
+    const jamWajib = JENIS_WAJIB_JAM.includes(jenisId)
+    const jam2Wajib = JENIS_WAJIB_JAM2.includes(jenisId)
     return {
         pakai_jam: pakaiJam,
         pakai_jam2: pakaiJam2,
+        jam_wajib: jamWajib,
+        jam2_wajib: jam2Wajib,
+        maks_menit: jenisId === 4 ? MAKS_MENIT_MENINGGALKAN : null,
         catatan_jam: !pakaiJam
             ? 'Jenis ini tidak memakai jam (disimpan 00:00:00).'
             : !pakaiJam2
-                ? 'Jenis ini hanya memakai jam awal (jam akhir disimpan 00:00:00).'
-                : 'Jenis ini memakai jam awal dan jam akhir.',
+                ? 'Jam wajib diisi (jam akhir disimpan 00:00:00).'
+                : jam2Wajib
+                    ? jenisId === 4
+                        ? 'Jam mulai dan jam selesai wajib diisi (maksimal 2 jam).'
+                        : 'Jam mulai dan jam selesai wajib diisi.'
+                    : 'Jenis ini memakai jam awal dan jam akhir.',
         lampiran_wajib_sakit: false,
         lampiran_opsional: true,
         keterangan_options: KETERANGAN,
@@ -61,6 +72,28 @@ r.get('/jenis-izin', async (_req, res, next) => {
             rows.map((x) => ({ ...x, form: spesifikasi(Number(x.id)) })),
             'Daftar jenis izin'
         )
+    } catch (err) {
+        next(err)
+    }
+})
+
+/** GET /master/hari-libur — waktu server WIB & daftar tanggal libur untuk validasi live form izin. */
+r.get('/hari-libur', async (_req, res, next) => {
+    try {
+        const [[waktu]] = await pool.query(
+            "SELECT DATE_FORMAT(NOW(), '%Y-%m-%d') AS hari_ini, HOUR(NOW()) * 60 + MINUTE(NOW()) AS menit_sekarang"
+        )
+        const [rows] = await pool.query(
+            `SELECT DISTINCT DATE_FORMAT(hl_tanggal, '%Y-%m-%d') AS tanggal
+             FROM tharilibur
+             WHERE hl_tanggal BETWEEN DATE_SUB(CURDATE(), INTERVAL 30 DAY) AND DATE_ADD(CURDATE(), INTERVAL 60 DAY)
+             ORDER BY tanggal`
+        )
+        success(res, {
+            hari_ini: waktu.hari_ini,
+            menit_sekarang: Number(waktu.menit_sekarang || 0),
+            libur: rows.map((x) => x.tanggal),
+        })
     } catch (err) {
         next(err)
     }
@@ -93,18 +126,25 @@ r.get('/karyawan', async (req, res, next) => {
 
         let where = ' WHERE k.kar_status_aktif = 1'
         const params = []
+        if (String(req.query.cakupan || '').trim() === 'bawahan') {
+            const bawahan = await daftarBawahanRantai(pool, req.user.nik)
+            const bolehNiks = [...new Set([String(req.user.nik).trim(), ...bawahan])]
+            const ph = bolehNiks.map(() => '?').join(', ')
+            where += ` AND k.kar_Nik IN (${ph})`
+            params.push(...bolehNiks)
+        } else {
+            if (pabrik) {
+                where += ' AND k.kar_pab_kode = ?'
+                params.push(pabrik)
+            }
+            if (String(req.query.departemen || '').trim()) {
+                where += ' AND k.kar_dep_kode = ?'
+                params.push(String(req.query.departemen).trim())
+            }
+        }
         if (q) {
             where += ' AND (k.kar_Nik LIKE ? OR k.kar_nama LIKE ? OR j.jab_nama LIKE ? OR k.kar_bagian LIKE ?)'
             params.push(...Array(4).fill(`%${q}%`))
-        }
-        if (pabrik) {
-            where += ' AND k.kar_pab_kode = ?'
-            params.push(pabrik)
-        }
-        // Filter form kolektif — pola filter ufrmIjin2 / ufrmLembur HRIS.
-        if (String(req.query.departemen || '').trim()) {
-            where += ' AND k.kar_dep_kode = ?'
-            params.push(String(req.query.departemen).trim())
         }
         if (String(req.query.jabatan || '').trim()) {
             where += ' AND k.kar_jab_kode = ?'
@@ -184,9 +224,22 @@ r.get('/departemen', async (req, res, next) => {
     }
 })
 
-/** GET /master/jabatan?pabrik=&departemen= — opsi filter jabatan. */
+/** GET /master/jabatan?pabrik=&departemen=&cakupan= — opsi filter jabatan. */
 r.get('/jabatan', async (req, res, next) => {
     try {
+        if (String(req.query.cakupan || '').trim() === 'bawahan') {
+            const bawahan = await daftarBawahanRantai(pool, req.user.nik)
+            const bolehNiks = [...new Set([String(req.user.nik).trim(), ...bawahan])]
+            const ph = bolehNiks.map(() => '?').join(', ')
+            const [rows] = await pool.query(
+                `SELECT DISTINCT j.jab_kode AS kode, j.jab_nama AS nama
+                 FROM tjabatan j INNER JOIN tkaryawan k ON k.kar_jab_kode = j.jab_kode
+                 WHERE k.kar_status_aktif = 1 AND k.kar_Nik IN (${ph})
+                 ORDER BY j.jab_nama`,
+                bolehNiks
+            )
+            return success(res, rows)
+        }
         const pabrik = String(req.query.pabrik || '').trim()
         const departemen = String(req.query.departemen || '').trim()
         if (pabrik || departemen) {
@@ -217,9 +270,28 @@ r.get('/jabatan', async (req, res, next) => {
     }
 })
 
-/** GET /master/bagian?pabrik=&jabatan=&departemen= — opsi filter bagian. */
+/** GET /master/bagian?pabrik=&jabatan=&departemen=&cakupan= — opsi filter bagian. */
 r.get('/bagian', async (req, res, next) => {
     try {
+        if (String(req.query.cakupan || '').trim() === 'bawahan') {
+            const bawahan = await daftarBawahanRantai(pool, req.user.nik)
+            const bolehNiks = [...new Set([String(req.user.nik).trim(), ...bawahan])]
+            const ph = bolehNiks.map(() => '?').join(', ')
+            const jabatan = String(req.query.jabatan || '').trim()
+            let where = `WHERE k.kar_status_aktif = 1 AND k.kar_Nik IN (${ph})
+                         AND k.kar_bagian IS NOT NULL AND k.kar_bagian <> ''`
+            const params = [...bolehNiks]
+            if (jabatan) {
+                where += ' AND k.kar_jab_kode = ?'
+                params.push(jabatan)
+            }
+            const [rows] = await pool.query(
+                `SELECT DISTINCT k.kar_bagian AS nama FROM tkaryawan k
+                 ${where} ORDER BY k.kar_bagian LIMIT 200`,
+                params
+            )
+            return success(res, rows.map((r) => r.nama))
+        }
         const pabrik = String(req.query.pabrik || '').trim()
         const jabatan = String(req.query.jabatan || '').trim()
         const departemen = String(req.query.departemen || '').trim()

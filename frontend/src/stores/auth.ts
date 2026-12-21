@@ -34,6 +34,12 @@ export interface Profil {
   jabatan?: string;
   jabatan_nama?: string | null;
   bagian?: string;
+  no_bpjs_kesehatan?: string | null;
+  no_bpjs_ketenagakerjaan?: string | null;
+  status_bpjs_kode?: number;
+  status_bpjs?: string;
+  email?: string | null;
+  reminder_email_jam?: number;
   atasan_nik?: string | null;
   atasan_nama?: string | null;
   atasan_jabatan?: string | null;
@@ -52,6 +58,7 @@ export interface Profil {
   masih_password_awal?: boolean;
   bawahan_langsung?: number;
   total_bawahan?: number;
+  boleh_kolektif?: boolean;
   roles: string[];
 }
 
@@ -81,6 +88,13 @@ export const useAuthStore = defineStore("auth", {
   getters: {
     sudahLogin: (s) => !!s.token,
     punyaRole: (s) => (r: string) => (s.profil?.roles || []).includes(r),
+    bolehKolektif: (s) =>
+      Boolean(
+        s.profil?.boleh_kolektif ||
+          (s.profil?.roles || []).includes("atasan") ||
+          (s.profil?.roles || []).includes("manager") ||
+          s.profil?.langsung_hrd
+      ),
     /** Jumlah pengajuan pending (untuk banner approval). */
     jumlahPending: (s) => Number(s.notifikasi?.badge?.total || 0),
     /** Jumlah notifikasi baru yang belum dibuka detailnya (badge lonceng). */
@@ -105,6 +119,52 @@ export const useAuthStore = defineStore("auth", {
       this.token = data.data.token;
       localStorage.setItem("token", this.token);
       this.profil = rapikanProfil(data.data.user);
+    },
+    async mulaiLogin(nik: string, password: string): Promise<{
+      perlu_verifikasi: boolean;
+      login_token: string;
+      retensi_hari: number;
+      user: { nik: string; nama: string };
+    }> {
+      const { data } = await api.post("/auth/login", {
+        nik,
+        password,
+        step_verifikasi: true,
+      });
+      return data.data;
+    },
+    async selesaikanVerifikasiLogin(params: {
+      login_token: string;
+      mode: "foto" | "lewati";
+      consent: boolean;
+      foto?: Blob | null;
+      status_lewati?: string;
+      alasan_lewati?: string;
+    }) {
+      let resData: any;
+      if (params.mode === "foto" && params.foto) {
+        const fd = new FormData();
+        fd.append("login_token", params.login_token);
+        fd.append("mode", "foto");
+        fd.append("consent", params.consent ? "1" : "0");
+        fd.append("foto", params.foto, "verifikasi-login.jpg");
+        const { data } = await api.post("/auth/verifikasi-login", fd, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        resData = data.data;
+      } else {
+        const { data } = await api.post("/auth/verifikasi-login", {
+          login_token: params.login_token,
+          mode: "lewati",
+          consent: params.consent,
+          status_lewati: params.status_lewati || "dilewati_tanpa_kamera",
+          alasan_lewati: params.alasan_lewati || "",
+        });
+        resData = data.data;
+      }
+      this.token = resData.token;
+      localStorage.setItem("token", this.token);
+      this.profil = rapikanProfil(resData.user);
     },
     async muatProfil() {
       if (!this.token) return;
@@ -133,9 +193,31 @@ export const useAuthStore = defineStore("auth", {
         JSON.stringify(this.notifDibaca)
       );
     },
+    /** Tandai seluruh notifikasi aktif sebagai sudah dibaca. */
+    tandaiSemuaNotifDibaca() {
+      const semuaId = ((this.notifikasi?.items || []) as any[])
+        .map((n) => String(n?.id || ""))
+        .filter(Boolean);
+      if (!semuaId.length) return;
+      const gabungan = Array.from(new Set([...this.notifDibaca, ...semuaId]));
+      this.notifDibaca = gabungan;
+      localStorage.setItem(
+        kunciNotifDibaca(this.profil?.nik),
+        JSON.stringify(gabungan)
+      );
+    },
     async gantiPassword(lama: string, baru: string) {
       await api.post("/auth/ganti-password", { password_lama: lama, password_baru: baru });
       await this.muatProfil();
+    },
+    async simpanPreferensiReminder(email: string, reminder_email_jam: number) {
+      const { data } = await api.put("/auth/preferensi-reminder", { email, reminder_email_jam });
+      await this.muatProfil();
+      return data;
+    },
+    async kirimTesReminderEmail() {
+      const { data } = await api.post("/auth/test-reminder-email");
+      return data;
     },
     logout() {
       this.token = "";

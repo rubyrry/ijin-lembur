@@ -170,23 +170,26 @@ export interface KaryawanPickerItem {
 
 const props = withDefaults(
   defineProps<{
-    pabrik: string;
+    pabrik?: string;
     pabrikLabel?: string;
     departemen?: string;
     departemenLabel?: string;
     jabatan?: string;
     jabatanLabel?: string;
     bagian?: string;
+    cakupan?: "bawahan" | "";
     selectedItems: KaryawanPickerItem[];
     disabled?: boolean;
   }>(),
   {
+    pabrik: "",
     pabrikLabel: "",
     departemen: "",
     departemenLabel: "",
     jabatan: "",
     jabatanLabel: "",
     bagian: "",
+    cakupan: "",
     disabled: false,
   }
 );
@@ -222,12 +225,17 @@ const semuaTersaringTerpilih = computed(
 );
 
 async function muat() {
-  if (!props.pabrik) return;
+  if (props.cakupan !== "bawahan" && !props.pabrik) return;
   memuat.value = true;
   galat.value = "";
   try {
-    const params: Record<string, string> = { per_page: "100000", pabrik: props.pabrik };
-    if (props.departemen) params.departemen = props.departemen;
+    const params: Record<string, string> = { per_page: "100000" };
+    if (props.cakupan === "bawahan") {
+      params.cakupan = "bawahan";
+    } else {
+      params.pabrik = props.pabrik;
+      if (props.departemen) params.departemen = props.departemen;
+    }
     if (props.jabatan) params.jabatan = props.jabatan;
     if (props.bagian) params.bagian = props.bagian;
     const { data } = await api.get("/master/karyawan", { params });
@@ -237,7 +245,7 @@ async function muat() {
       jabatan: String(k.jabatan || ""),
       bagian: String(k.bagian || ""),
     }));
-    kunciMuatTerakhir = [props.pabrik, props.departemen, props.jabatan, props.bagian].join("|");
+    kunciMuatTerakhir = [props.cakupan, props.pabrik, props.departemen, props.jabatan, props.bagian].join("|");
   } catch (err) {
     galat.value = pesanError(err);
     semuaKaryawan.value = [];
@@ -247,7 +255,7 @@ async function muat() {
 }
 
 async function buka() {
-  if (props.disabled || !props.pabrik) return;
+  if (props.disabled || (props.cakupan !== "bawahan" && !props.pabrik)) return;
   const baru = new Map<string, KaryawanPickerItem>();
   for (const item of props.selectedItems) {
     baru.set(String(item.nik), { ...item, nik: String(item.nik) });
@@ -266,7 +274,7 @@ async function buka() {
     }
   }
 
-  const kunci = [props.pabrik, props.departemen, props.jabatan, props.bagian].join("|");
+  const kunci = [props.cakupan, props.pabrik, props.departemen, props.jabatan, props.bagian].join("|");
   if (kunci !== kunciMuatTerakhir || semuaKaryawan.value.length === 0) {
     await muat();
   }
