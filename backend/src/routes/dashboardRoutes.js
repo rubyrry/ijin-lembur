@@ -88,8 +88,8 @@ function toIsoLokal(d) {
 }
 
 function normJamScan(v) {
-    const s = String(v || '').trim().slice(0, 5)
-    return s && s !== '00:00' ? s : null
+    const s = String(v || '').trim().slice(0, 8)
+    return s && s !== '00:00' && s !== '00:00:00' ? s : null
 }
 
 /**
@@ -121,8 +121,8 @@ r.get('/absensi', async (req, res, next) => {
         if (kodeAbsensi) {
             const [rowsFinal] = await pool.query(
                 `SELECT DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS tgl,
-                        TIME_FORMAT(a.scan1, '%H:%i') AS scan1,
-                        TIME_FORMAT(a.scan2, '%H:%i') AS scan2,
+                        TIME_FORMAT(a.scan1, '%H:%i:%s') AS scan1,
+                        TIME_FORMAT(a.scan2, '%H:%i:%s') AS scan2,
                         CASE
                           WHEN a.status = 2
                             AND (SELECT COUNT(DISTINCT kj.karj_jd_id) FROM tkaryawanjadwal kj WHERE kj.karj_nik = ?) >= 2

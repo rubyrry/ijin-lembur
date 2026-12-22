@@ -1465,7 +1465,13 @@ async function kirim(konfirmasiDuplikat: unknown = false) {
     tiketTerakhir.value = tiket;
 
     if (modeEdit.value) {
-      toast.success(data.message || "Pengajuan izin berhasil diperbarui.", 4500);
+      actionModal.tampilkan({
+        variant: "success",
+        judul: "Pengajuan Izin Diperbarui",
+        tiket: tiketEdit.value,
+        pesan: data.message || "Pengajuan izin berhasil diperbarui.",
+        autoCloseMs: 2200,
+      });
       router.push({ name: "tracking-detail", params: { jenis: "ijin", tiket: tiketEdit.value } });
       return;
     }
@@ -1529,11 +1535,13 @@ async function kirim(konfirmasiDuplikat: unknown = false) {
         const ketAtasan =
           data.data?.peringatan_atasan ||
           "Atasan langsung belum diatur/tidak aktif. Mohon minta HRD mengatur atasan langsung Anda.";
-        toast.warning(
-          `Pengajuan izin ${tiket} berhasil disimpan, namun belum diteruskan otomatis. ${ketAtasan}`,
-          7500,
-          [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "ijin", tiket } } }]
-        );
+        actionModal.tampilkan({
+          variant: "info",
+          judul: "Pengajuan Izin Tersimpan",
+          tiket,
+          pesan: `Pengajuan berhasil disimpan, namun belum diteruskan otomatis. ${ketAtasan}`,
+          autoCloseMs: 4500,
+        });
       } else if (langsungHrd) {
         waUrl.value = "";
         actionModal.tampilkan({

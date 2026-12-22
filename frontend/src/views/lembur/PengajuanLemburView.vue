@@ -1264,7 +1264,13 @@ async function kirim() {
     tiketTerakhir.value = tiket;
 
     if (modeEdit.value) {
-      toast.success(data.message || "Pengajuan lembur berhasil diperbarui.", 4500);
+      actionModal.tampilkan({
+        variant: "success",
+        judul: "Pengajuan Lembur Diperbarui",
+        tiket: tiketEdit.value,
+        pesan: data.message || "Pengajuan lembur berhasil diperbarui.",
+        autoCloseMs: 2200,
+      });
       router.push({ name: "tracking-detail", params: { jenis: "lembur", tiket: tiketEdit.value } });
       return;
     }
@@ -1330,11 +1336,13 @@ async function kirim() {
         const ketAtasan =
           data.data?.peringatan_atasan ||
           "Atasan langsung belum diatur/tidak aktif. Mohon minta HRD mengatur atasan langsung Anda.";
-        toast.warning(
-          `Pengajuan lembur ${tiket} berhasil disimpan, namun belum diteruskan otomatis. ${ketAtasan}`,
-          7500,
-          [{ label: "Lihat Status Tiket", to: { name: "tracking-detail", params: { jenis: "lembur", tiket } } }]
-        );
+        actionModal.tampilkan({
+          variant: "info",
+          judul: "Pengajuan Lembur Tersimpan",
+          tiket,
+          pesan: `Pengajuan berhasil disimpan, namun belum diteruskan otomatis. ${ketAtasan}`,
+          autoCloseMs: 4500,
+        });
       } else if (langsungHrd) {
         waUrl.value = "";
         actionModal.tampilkan({
