@@ -14,7 +14,7 @@
         <div class="brand-head">
           <div class="brand-logo-box">
             <img
-              src="/img/logo_izin_lembur.svg?v=3"
+              src="/img/sip.png"
               alt="Logo SIP"
               width="42"
               height="42"
@@ -53,14 +53,14 @@
               <span class="flow-num tabular-nums" aria-hidden="true">3</span>
               <div class="flow-text">
                 <strong>Persetujuan Manager</strong>
-                <span>Otorisasi lanjutan di tingkat unit</span>
+                <span>Persetujuan lanjutan oleh Manager terkait</span>
               </div>
             </li>
             <li class="flow-step">
               <span class="flow-num tabular-nums" aria-hidden="true">4</span>
               <div class="flow-text">
                 <strong>Verifikasi HRD</strong>
-                <span>Penerbitan dokumen resmi melalui portal HRD</span>
+                <span>Penerbitan dokumen resmi melalui HRIS</span>
               </div>
             </li>
           </ol>
@@ -960,6 +960,7 @@ async function kirim() {
   height: 50px;
   object-fit: contain;
   display: block;
+  border-radius: 11px;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
 }
 

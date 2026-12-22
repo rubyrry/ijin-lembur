@@ -39,8 +39,10 @@ test('bangunKontenEmailReminder merangkum jumlah izin & lembur dengan benar', ()
         nama: 'Asmoro',
         jmlIjin: 0,
         jmlLembur: 2,
+        appUrl: 'https://sip.kencana.local',
     })
     assert.doesNotMatch(hanyaLembur.html, /Pengajuan Izin/)
     assert.match(hanyaLembur.html, /Pengajuan Lembur \(SPL\):<\/strong> 2 pengajuan/)
+    assert.match(hanyaLembur.html, /https:\/\/sip\.kencana\.local\/approval\/atasan\?jenis=lembur/)
     assert.doesNotMatch(hanyaLembur.text, /0 izin/)
 })

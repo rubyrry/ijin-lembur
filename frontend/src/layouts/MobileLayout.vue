@@ -11,7 +11,7 @@
         <router-link to="/" class="sb-brand">
           <span class="sb-logo-frame">
             <img
-              src="/img/logo_izin_lembur.svg"
+              src="/img/sip.png"
               alt="Logo SIP"
               width="31"
               height="31"
@@ -525,6 +525,7 @@ watch(
   height: 36px;
   object-fit: contain;
   display: block;
+  border-radius: 8px;
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.28));
 }
 

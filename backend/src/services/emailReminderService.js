@@ -46,7 +46,8 @@ export function bangunKontenEmailReminder({ nama, jmlIjin, jmlLembur, appUrl = '
     const prefix = isTest ? '[TES] ' : ''
     const subject = `${prefix}[SIP] Pengingat Persetujuan: ${ringkas} menunggu tindakan Anda`
     const urlBersih = String(appUrl || '').trim().replace(/\/+$/, '')
-    const tautan = urlBersih ? `${urlBersih}/approval/atasan` : ''
+    const queryJenis = ijin === 0 && lembur > 0 ? '?jenis=lembur' : ''
+    const tautan = urlBersih ? `${urlBersih}/approval/atasan${queryJenis}` : ''
 
     const text = [
         `Halo ${namaTampil},`,

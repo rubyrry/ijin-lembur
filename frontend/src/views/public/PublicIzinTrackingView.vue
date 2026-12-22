@@ -4,10 +4,10 @@
       <header class="pub-header">
         <div class="pub-brand">
           <img
-            src="/img/logo_izin_lembur.svg"
+            src="/img/sip.png"
             alt="Logo SIP"
-            width="34"
-            height="34"
+            width="38"
+            height="38"
             class="pub-logo"
           />
           <div>
@@ -266,22 +266,27 @@ onMounted(muat);
 }
 
 .pub-logo {
+  width: 38px;
+  height: 38px;
+  display: block;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: 9px;
 }
 
 .pub-kicker {
   margin: 0;
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: 0.05em;
   color: var(--text-muted);
 }
 
 .pub-title {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
   font-size: 16px;
   font-weight: 800;
+  line-height: 1.2;
   color: var(--text-primary);
 }
 
