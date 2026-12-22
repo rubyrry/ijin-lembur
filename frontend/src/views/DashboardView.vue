@@ -267,7 +267,7 @@
           class="panduan-home-btn is-secondary"
           @click="pdfViewerOpen = true"
         >
-          <span>User Manual</span>
+          <span>Buku Panduan</span>
           <Icon name="file" size="sm" />
         </button>
         <a
@@ -277,7 +277,7 @@
           rel="noopener"
           class="panduan-home-btn is-secondary"
         >
-          <span>User Manual</span>
+          <span>Buku Panduan</span>
           <Icon name="external-link" size="sm" />
         </a>
       </div>
@@ -286,7 +286,7 @@
     <PdfViewerModal
       :open="pdfViewerOpen"
       endpoint="/public/panduan/user_manual/file"
-      :judul="panduanManualNama || 'User Manual SIP'"
+      :judul="panduanManualNama || 'Buku Panduan SIP'"
       @close="pdfViewerOpen = false"
     />
   </div>
@@ -337,7 +337,7 @@ const toast = useToast();
 const panduanVideoUrl = ref("");
 const panduanManualUrl = ref("");
 const panduanManualTipe = ref<"link" | "pdf">("link");
-const panduanManualNama = ref("User Manual SIP");
+const panduanManualNama = ref("Buku Panduan SIP");
 const pdfViewerOpen = ref(false);
 
 async function muatPanduanPublik() {
@@ -350,7 +350,7 @@ async function muatPanduanPublik() {
     if (d?.user_manual?.tersedia && d.user_manual.url) {
       panduanManualUrl.value = String(d.user_manual.url);
       panduanManualTipe.value = d.user_manual.tipe === "pdf" ? "pdf" : "link";
-      panduanManualNama.value = String(d.user_manual.file_nama || d.user_manual.judul || "User Manual SIP");
+      panduanManualNama.value = String(d.user_manual.file_nama || d.user_manual.judul || "Buku Panduan SIP");
     }
   } catch {
     /* abaikan */

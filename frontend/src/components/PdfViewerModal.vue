@@ -169,13 +169,13 @@ onUnmounted(() => {
       class="pdf-backdrop"
       role="dialog"
       aria-modal="true"
-      :aria-label="judul || 'User Manual'"
+      :aria-label="judul || 'Buku Panduan'"
       @click.self="tutup"
     >
       <div class="pdf-shell">
         <header class="pdf-head">
           <div class="pdf-title-wrap">
-            <strong>{{ judul || "User Manual SIP" }}</strong>
+            <strong>{{ judul || "Buku Panduan SIP" }}</strong>
             <span v-if="totalHalaman > 0" class="pdf-count">{{ totalHalaman }} halaman</span>
           </div>
           <div class="pdf-controls">

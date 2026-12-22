@@ -194,9 +194,9 @@
                     class="hint-link hint-link-btn"
                     @click="pdfViewerOpen = true"
                   >
-                    User Manual
+                    Buku Panduan
                   </button>
-                  <a v-else :href="panduanManualUrl" target="_blank" rel="noopener" class="hint-link">User Manual</a>.
+                  <a v-else :href="panduanManualUrl" target="_blank" rel="noopener" class="hint-link">Buku Panduan</a>.
                 </template>
                 <template v-else-if="panduanVideoUrl">
                   Tonton
@@ -210,9 +210,9 @@
                     class="hint-link hint-link-btn"
                     @click="pdfViewerOpen = true"
                   >
-                    User Manual
+                    Buku Panduan
                   </button>
-                  <a v-else :href="panduanManualUrl" target="_blank" rel="noopener" class="hint-link">User Manual</a>.
+                  <a v-else :href="panduanManualUrl" target="_blank" rel="noopener" class="hint-link">Buku Panduan</a>.
                 </template>
               </p>
             </div>
@@ -365,7 +365,7 @@
     <PdfViewerModal
       :open="pdfViewerOpen"
       endpoint="/public/panduan/user_manual/file"
-      :judul="panduanManualNama || 'User Manual SIP'"
+      :judul="panduanManualNama || 'Buku Panduan SIP'"
       @close="pdfViewerOpen = false"
     />
   </main>
@@ -407,7 +407,7 @@ const passwordInput = ref<HTMLInputElement | null>(null);
 const panduanVideoUrl = ref("");
 const panduanManualUrl = ref("");
 const panduanManualTipe = ref<"link" | "pdf">("link");
-const panduanManualNama = ref("User Manual SIP");
+const panduanManualNama = ref("Buku Panduan SIP");
 const pdfViewerOpen = ref(false);
 
 async function muatPanduanPublik() {
@@ -420,7 +420,7 @@ async function muatPanduanPublik() {
     if (d?.user_manual?.tersedia && d.user_manual.url) {
       panduanManualUrl.value = String(d.user_manual.url);
       panduanManualTipe.value = d.user_manual.tipe === "pdf" ? "pdf" : "link";
-      panduanManualNama.value = String(d.user_manual.file_nama || d.user_manual.judul || "User Manual SIP");
+      panduanManualNama.value = String(d.user_manual.file_nama || d.user_manual.judul || "Buku Panduan SIP");
     }
   } catch {
     /* abaikan jika panduan belum tersedia */
