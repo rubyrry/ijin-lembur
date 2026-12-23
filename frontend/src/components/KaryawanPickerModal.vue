@@ -47,8 +47,8 @@
             </button>
           </div>
 
-          <div class="kp-context">
-            <span class="kp-tag"><strong>Pabrik:</strong> {{ pabrikLabel || pabrik }}</span>
+          <div v-if="pabrikLabel || pabrik || departemenLabel || jabatanLabel || bagian" class="kp-context">
+            <span v-if="pabrikLabel || pabrik" class="kp-tag"><strong>Pabrik:</strong> {{ pabrikLabel || pabrik }}</span>
             <span v-if="departemenLabel" class="kp-tag"><strong>Dept:</strong> {{ departemenLabel }}</span>
             <span v-if="jabatanLabel" class="kp-tag"><strong>Jabatan:</strong> {{ jabatanLabel }}</span>
             <span v-if="bagian" class="kp-tag"><strong>Bagian:</strong> {{ bagian }}</span>
