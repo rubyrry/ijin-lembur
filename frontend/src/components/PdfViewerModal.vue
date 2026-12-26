@@ -102,7 +102,8 @@ async function muatPdf() {
     });
     const data = new Uint8Array(res.data);
     pdfBytes.value = data.slice();
-    const task = pdfjsLib.getDocument({ data });
+    const wasmUrl = `${import.meta.env.BASE_URL}pdfjs-wasm/`;
+    const task = pdfjsLib.getDocument({ data, wasmUrl });
     pdfDoc = await task.promise;
     totalHalaman.value = pdfDoc.numPages;
     loading.value = false;
