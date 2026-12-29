@@ -101,7 +101,7 @@
         </div>
 
         <div class="field">
-          <label>Jenis Kerja</label>
+          <label>Target Lembur</label>
           <input
             :value="jenisKerja"
             type="text"
@@ -373,7 +373,7 @@
             </div>
 
             <div class="field" style="margin-bottom:8px">
-              <label>Jenis Kerja/Keterangan</label>
+              <label>Target Lembur</label>
               <input
                 :value="b.keterangan"
                 type="text"

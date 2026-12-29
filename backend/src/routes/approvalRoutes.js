@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { wajibRole } from '../middleware/auth.js'
-import { ringkasan, daftar, detail, keputusan } from '../controllers/approvalController.js'
+import { ringkasan, daftar, detail, keputusan, keputusanBulk } from '../controllers/approvalController.js'
 
 const r = Router()
 
@@ -11,6 +11,7 @@ r.use(wajibRole('atasan', 'manager'))
 
 r.get('/:peran/ringkasan', ringkasan)
 r.get('/:peran/:jenis', daftar)
+r.post('/:peran/:jenis/bulk', keputusanBulk)
 r.get('/:peran/:jenis/:tiket', detail)
 r.post('/:peran/:jenis/:tiket', keputusan)
 

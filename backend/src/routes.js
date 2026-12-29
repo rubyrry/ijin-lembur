@@ -3,6 +3,7 @@ import multer from 'multer'
 import { verifyToken } from './middleware/auth.js'
 import {
     login,
+    loginIngat,
     verifikasiLogin,
     me,
     gantiPassword,
@@ -31,6 +32,7 @@ const r = Router()
 
 /* Publik */
 r.post('/auth/login', login)
+r.post('/auth/login-ingat', loginIngat)
 r.post('/auth/verifikasi-login', uploadFotoLogin.single('foto'), verifikasiLogin)
 r.get('/public/tracking-izin/:token', async (req, res, next) => {
     try {

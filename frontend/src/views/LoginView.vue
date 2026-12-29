@@ -74,10 +74,54 @@
         <template v-if="tahap === 'kredensial'">
           <div class="form-head">
             <h1 id="login-heading" class="form-title">Masuk ke Akun</h1>
-            <p class="form-subtitle">Gunakan NIK karyawan Anda untuk melanjutkan.</p>
+            <p class="form-subtitle">
+              {{
+                akunTersimpan
+                  ? "Akun Anda tersimpan di browser ini. Klik Masuk untuk lanjut verifikasi wajah."
+                  : "Gunakan NIK karyawan Anda untuk melanjutkan."
+              }}
+            </p>
           </div>
 
-          <form class="login-form" novalidate @submit.prevent="kirim">
+          <div v-if="akunTersimpan" class="saved-account-box">
+            <div class="saved-account-card">
+              <div class="saved-avatar" aria-hidden="true">
+                {{ inisialAkunTersimpan }}
+              </div>
+              <div class="saved-info">
+                <strong class="saved-nama">{{ akunTersimpan.nama }}</strong>
+                <span class="saved-nik tabular-nums">NIK {{ akunTersimpan.nik }}</span>
+              </div>
+            </div>
+
+            <Transition name="fade-slide">
+              <div v-if="gagal" class="server-error" role="alert">
+                <Icon name="alert-circle" size="sm" class="server-error-icon" />
+                <span>{{ galat }}</span>
+              </div>
+            </Transition>
+
+            <button
+              type="button"
+              class="ds-btn ds-btn-primary submit-btn"
+              :disabled="memuat"
+              @click="kirimAkunTersimpan"
+            >
+              <Icon v-if="memuat" name="spinner" size="sm" />
+              <span>{{ memuat ? "Memeriksa akun..." : "Masuk" }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="saved-switch-btn"
+              :disabled="memuat"
+              @click="lupakanAkunTersimpan"
+            >
+              Ganti Akun / Lupakan Browser Ini
+            </button>
+          </div>
+
+          <form v-else class="login-form" novalidate @submit.prevent="kirim">
             <FormField
               label="NIK"
               for-id="input-nik"
@@ -157,6 +201,11 @@
                 </button>
               </div>
             </FormField>
+
+            <label class="remember-check">
+              <input v-model="ingatSaya" type="checkbox" :disabled="memuat" />
+              <span>Ingat saya di browser ini</span>
+            </label>
 
             <Transition name="fade-slide">
               <div v-if="gagal" class="server-error" role="alert">
@@ -374,7 +423,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { useAuthStore } from "@/stores/auth";
+import {
+  useAuthStore,
+  bacaAkunTersimpan,
+  hapusAkunTersimpan,
+  type RememberedAccount,
+} from "@/stores/auth";
 import api, { pesanError } from "@/api/axios";
 import { formatNama } from "@/utils/periode";
 import FormField from "@/components/FormField.vue";
@@ -390,6 +444,16 @@ const { isDark, toggleTheme } = useTheme();
 
 const nik = ref("");
 const password = ref("");
+const ingatSaya = ref(false);
+const akunTersimpan = ref<RememberedAccount | null>(bacaAkunTersimpan());
+const inisialAkunTersimpan = computed(() => {
+  const nama = (akunTersimpan.value?.nama || "").trim();
+  if (!nama) return "?";
+  const bagian = nama.split(/\s+/).filter(Boolean);
+  return bagian.length >= 2
+    ? (bagian[0][0] + bagian[1][0]).toUpperCase()
+    : nama.slice(0, 2).toUpperCase();
+});
 const showPassword = ref(false);
 const capsLockOn = ref(false);
 const memuat = ref(false);
@@ -736,6 +800,46 @@ function fokusPassword() {
   passwordInput.value?.focus();
 }
 
+function lupakanAkunTersimpan() {
+  hapusAkunTersimpan();
+  akunTersimpan.value = null;
+  gagal.value = false;
+  galat.value = "";
+  void nextTick(() => nikInput.value?.focus());
+}
+
+async function kirimAkunTersimpan() {
+  if (memuat.value || !akunTersimpan.value) return;
+  memuat.value = true;
+  gagal.value = false;
+  galat.value = "";
+  const tersimpan = akunTersimpan.value;
+  try {
+    const res = await auth.mulaiLoginIngat(tersimpan.token);
+    loginToken.value = res.login_token;
+    nikVerif.value = res.user?.nik || tersimpan.nik;
+    namaVerif.value = formatNama(res.user?.nama || "") || res.user?.nama || tersimpan.nama;
+    retensiHari.value = Number(res.retensi_hari) || 90;
+    setujuFoto.value = false;
+    tahap.value = "verifikasi";
+    await nextTick();
+    void nyalakanKamera();
+  } catch (err: any) {
+    const status = err?.response?.status;
+    if (status === 401 || status === 403) {
+      hapusAkunTersimpan();
+      akunTersimpan.value = null;
+      nik.value = tersimpan.nik;
+      password.value = "";
+    }
+    gagal.value = true;
+    galat.value = pesanError(err);
+    triggerShake();
+  } finally {
+    memuat.value = false;
+  }
+}
+
 async function kirim() {
   if (memuat.value) return;
 
@@ -753,7 +857,7 @@ async function kirim() {
   galat.value = "";
 
   try {
-    const res = await auth.mulaiLogin(nik.value.trim(), password.value);
+    const res = await auth.mulaiLogin(nik.value.trim(), password.value, ingatSaya.value);
     loginToken.value = res.login_token;
     nikVerif.value = res.user?.nik || nik.value.trim();
     namaVerif.value = formatNama(res.user?.nama || "") || res.user?.nama || nikVerif.value;
@@ -1611,5 +1715,116 @@ async function kirim() {
   background: rgba(15, 27, 46, 0.78);
   border-color: rgba(148, 163, 184, 0.18);
   box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.45);
+}
+
+.remember-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  margin: -4px 0 12px;
+  padding: 2px 0 2px 2px;
+}
+
+.remember-check input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 17px;
+  height: 17px;
+  min-width: 17px;
+  min-height: 17px;
+  padding: 0;
+  margin: 0;
+  border-radius: 2.5px;
+  border: 1.5px solid var(--border-strong, #94a3b8);
+  background-color: var(--bg-surface, #ffffff);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 11px 11px;
+  box-shadow: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.remember-check input:checked {
+  background-color: var(--brand-primary);
+  border-color: var(--brand-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E");
+}
+
+.remember-check input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(27, 94, 158, 0.22);
+}
+
+.saved-account-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.saved-account-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-subtle);
+}
+
+.saved-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--brand-primary);
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.saved-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.saved-nama {
+  font-size: 15px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.saved-nik {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.saved-switch-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 8px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.saved-switch-btn:hover {
+  color: var(--brand-primary);
 }
 </style>

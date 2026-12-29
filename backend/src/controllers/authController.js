@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import bcrypt from 'bcryptjs'
 import pool from '../config/database.js'
@@ -217,11 +218,21 @@ const signToken = (user, roles, loginVerifikasiId = null) =>
         { expiresIn: process.env.JWT_EXPIRES_IN || '1h' }
     )
 
-const signLoginToken = (nik) =>
+const sidikPassword = (hash) =>
+    crypto.createHash('sha256').update(String(hash || '')).digest('hex').slice(0, 16)
+
+const signLoginToken = (nik, ingatSaya = false) =>
     jwt.sign(
-        { purpose: 'login_verifikasi', nik },
+        { purpose: 'login_verifikasi', nik, ...(ingatSaya ? { ingat_saya: true } : {}) },
         process.env.JWT_SECRET,
         { expiresIn: '10m' }
+    )
+
+const signRememberToken = (nik, pwdHash) =>
+    jwt.sign(
+        { purpose: 'remember_device', nik, pf: sidikPassword(pwdHash) },
+        process.env.JWT_SECRET,
+        { expiresIn: process.env.JWT_REMEMBER_EXPIRES_IN || '30d' }
     )
 
 /** Password awal akun mobile: tahun lahir, atau "123456" bila kar_tgllahir kosong. */
@@ -276,11 +287,12 @@ export const login = async (req, res, next) => {
         // Mode 2 tahap (UI web/mobile): verifikasi foto wajah / lewati sebelum sesi aktif.
         if (req.body?.step_verifikasi === true) {
             const retensiHari = await bacaRetensiHari(pool)
+            const ingatSaya = Boolean(req.body?.ingat_saya)
             return success(
                 res,
                 {
                     perlu_verifikasi: true,
-                    login_token: signLoginToken(nik),
+                    login_token: signLoginToken(nik, ingatSaya),
                     retensi_hari: retensiHari,
                     user: { nik, nama: k.kar_nama },
                 },
@@ -369,6 +381,17 @@ export const verifikasiLogin = async (req, res, next) => {
         if (!profil) return error(res, 'Karyawan tidak ditemukan', 404)
         const roles = await resolveRoles(nik)
 
+        let rememberToken = null
+        if (payload.ingat_saya === true) {
+            const [pwdRows] = await pool.query(
+                'SELECT password_mobile FROM tkaryawan WHERE kar_Nik = ? LIMIT 1',
+                [nik]
+            )
+            if (pwdRows[0]?.password_mobile) {
+                rememberToken = signRememberToken(nik, pwdRows[0].password_mobile)
+            }
+        }
+
         success(
             res,
             {
@@ -376,8 +399,64 @@ export const verifikasiLogin = async (req, res, next) => {
                 roles,
                 user: formatUserProfil(profil, roles),
                 login_verifikasi_id: lvId,
+                ...(rememberToken ? { remember_token: rememberToken } : {}),
             },
             'Login berhasil'
+        )
+    } catch (err) {
+        next(err)
+    }
+}
+
+/**
+ * POST /auth/login-ingat — { remember_token }
+ * Validasi token perangkat ("Ingat saya") lalu langsung lanjut ke Tahap 2 (Verifikasi Wajah).
+ */
+export const loginIngat = async (req, res, next) => {
+    try {
+        const rememberToken = String(req.body?.remember_token || '').trim()
+        if (!rememberToken) {
+            return error(res, 'Akun tersimpan tidak ditemukan, silakan login ulang', 401)
+        }
+
+        let payload
+        try {
+            payload = jwt.verify(rememberToken, process.env.JWT_SECRET)
+        } catch (err) {
+            if (err.name === 'TokenExpiredError') {
+                return error(res, 'Sesi perangkat tersimpan sudah kedaluwarsa, silakan masukkan password lagi', 401)
+            }
+            return error(res, 'Token perangkat tidak valid, silakan login ulang', 401)
+        }
+
+        if (payload?.purpose !== 'remember_device' || !payload?.nik || !payload?.pf) {
+            return error(res, 'Token perangkat tidak valid, silakan login ulang', 401)
+        }
+
+        const nik = String(payload.nik).trim()
+        const [rows] = await pool.query(
+            `SELECT kar_Nik, kar_nama, kar_status_aktif, password_mobile, pwd_mobile_aktif
+             FROM tkaryawan WHERE kar_Nik = ? LIMIT 1`,
+            [nik]
+        )
+        const k = rows[0]
+        if (!k || Number(k.kar_status_aktif) !== 1 || Number(k.pwd_mobile_aktif) === 0) {
+            return error(res, 'Akun tidak aktif atau dinonaktifkan, hubungi HRD', 403)
+        }
+        if (!k.password_mobile || sidikPassword(k.password_mobile) !== String(payload.pf)) {
+            return error(res, 'Password akun telah berubah, silakan masuk ulang dengan password baru', 401)
+        }
+
+        const retensiHari = await bacaRetensiHari(pool)
+        return success(
+            res,
+            {
+                perlu_verifikasi: true,
+                login_token: signLoginToken(nik, true),
+                retensi_hari: retensiHari,
+                user: { nik, nama: k.kar_nama },
+            },
+            'Lanjutkan verifikasi wajah untuk masuk'
         )
     } catch (err) {
         next(err)

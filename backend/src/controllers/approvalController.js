@@ -117,3 +117,60 @@ export const keputusan = async (req, res, next) => {
         conn.release()
     }
 }
+
+/**
+ * POST /approval/:peran/:jenis/bulk
+ * Body: { tikets: string[], catatan?: string }
+ * Menyetujui beberapa tiket sekaligus secara aman per transaksi menggunakan `prosesKeputusan`.
+ */
+export const keputusanBulk = async (req, res, next) => {
+    try {
+        const peran = peranDari(req)
+        const jenis = req.params.jenis
+        const b = req.body || {}
+        const mentah = Array.isArray(b.tikets) ? b.tikets : []
+        const tikets = [...new Set(mentah.map((t) => String(t || '').trim()).filter(Boolean))]
+        if (tikets.length === 0) {
+            throw gagal('Pilih minimal satu pengajuan untuk disetujui', 400)
+        }
+        if (tikets.length > 50) {
+            throw gagal('Maksimal 50 pengajuan dapat disetujui dalam sekali proses', 400)
+        }
+
+        const berhasil = []
+        const daftarGagal = []
+
+        for (const tiket of tikets) {
+            const conn = await pool.getConnection()
+            try {
+                await conn.beginTransaction()
+                const hasil = await prosesKeputusan(conn, {
+                    peran,
+                    jenis,
+                    tiket,
+                    nik: req.user.nik,
+                    aksi: 'setuju',
+                    catatan: b.catatan,
+                })
+                await conn.commit()
+                berhasil.push({ tiket: hasil.tiket, status: hasil.status, rantai_terputus: Boolean(hasil.rantai_terputus) })
+            } catch (err) {
+                try { await conn.rollback() } catch { /* abaikan */ }
+                daftarGagal.push({ tiket, pesan: err?.message || 'Gagal memproses pengajuan' })
+            } finally {
+                conn.release()
+            }
+        }
+
+        const pesan =
+            daftarGagal.length === 0
+                ? `${berhasil.length} pengajuan berhasil disetujui`
+                : berhasil.length === 0
+                    ? `Gagal menyetujui pengajuan (${daftarGagal[0].pesan})`
+                    : `${berhasil.length} pengajuan disetujui, ${daftarGagal.length} gagal diproses`
+
+        success(res, { berhasil, gagal: daftarGagal }, pesan)
+    } catch (err) {
+        next(err)
+    }
+}

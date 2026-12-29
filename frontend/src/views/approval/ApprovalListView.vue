@@ -37,6 +37,11 @@
       <button class="tautan-kecil" @click="muat">Coba lagi</button>
     </div>
 
+    <div v-if="pesanBulk" class="notif" :class="bulkAdaGagal ? 'notif-peringatan' : 'notif-sukses'">
+      {{ pesanBulk }}
+      <button type="button" class="tautan-kecil" @click="pesanBulk = ''">Tutup</button>
+    </div>
+
     <div class="kartu ringkas-approval">
       <div :class="{ 'is-multiline': ketMultiline }">
         <div class="angka">{{ ringkasan }}</div>
@@ -65,11 +70,24 @@
       </button>
     </div>
 
-    <div class="waktu tabular-nums" style="margin-bottom: 10px">
-      <template v-if="totalData > 0">
-        Menampilkan {{ (halaman - 1) * PER_PAGE + 1 }}–{{ Math.min(totalData, (halaman - 1) * PER_PAGE + rows.length) }} dari {{ totalData }} pengajuan
-      </template>
-      <template v-else>Menampilkan 0 pengajuan</template>
+    <div class="list-meta-row">
+      <div class="waktu tabular-nums">
+        <template v-if="totalData > 0">
+          Menampilkan {{ (halaman - 1) * PER_PAGE + 1 }}–{{ Math.min(totalData, (halaman - 1) * PER_PAGE + rows.length) }} dari {{ totalData }} pengajuan
+        </template>
+        <template v-else>Menampilkan 0 pengajuan</template>
+      </div>
+
+      <label v-if="barisBisaDipilih.length > 0" class="select-all-toggle">
+        <input
+          type="checkbox"
+          :checked="semuaTerpilih"
+          :indeterminate.prop="terpilih.length > 0 && !semuaTerpilih"
+          :disabled="memprosesBulk"
+          @change="togglePilihSemua"
+        />
+        <span>Pilih Semua ({{ barisBisaDipilih.length }})</span>
+      </label>
     </div>
 
     <Transition name="tab-fade" mode="out-in">
@@ -90,12 +108,28 @@
             v-for="row in rows"
             :key="tiket(row)"
             class="daftar-item item-klik tiket-card"
+            :class="{ 'is-selected': terpilih.includes(tiket(row)) }"
             @click="buka(row)"
           >
             <div class="atas">
-              <span class="type-tag" :class="jenis === 'lembur' ? 'tag-lembur' : 'tag-izin'">
-                {{ jenis === "lembur" ? "Lembur" : "Izin" }}
-              </span>
+              <div class="atas-kiri">
+                <label
+                  v-if="terpilih.length > 0 && bisaDipilih(row)"
+                  class="tiket-check"
+                  :aria-label="`Pilih pengajuan ${tiket(row)}`"
+                  @click.stop
+                >
+                  <input
+                    type="checkbox"
+                    :checked="terpilih.includes(tiket(row))"
+                    :disabled="memprosesBulk"
+                    @change="togglePilih(tiket(row))"
+                  />
+                </label>
+                <span class="type-tag" :class="jenis === 'lembur' ? 'tag-lembur' : 'tag-izin'">
+                  {{ jenis === "lembur" ? "Lembur" : "Izin" }}
+                </span>
+              </div>
               <StatusBadge size="sm" :status="statusDari(row)" :label="statusLabel(row)" />
             </div>
 
@@ -151,6 +185,43 @@
         </Transition>
       </div>
     </Transition>
+
+    <Transition name="tab-fade">
+      <div v-if="terpilih.length > 0" class="bulk-bar" role="region" aria-label="Aksi persetujuan massal">
+        <div class="bulk-bar-info">
+          <strong class="tabular-nums">{{ terpilih.length }}</strong>
+          <span>{{ jenis === "lembur" ? "lembur" : "izin" }} dipilih</span>
+        </div>
+        <div class="bulk-bar-actions">
+          <button type="button" class="bulk-btn-batal" :disabled="memprosesBulk" @click="terpilih = []">
+            Batal
+          </button>
+          <button type="button" class="bulk-btn-setuju" :disabled="memprosesBulk" @click="bukaKonfirmasiBulk">
+            Setujui Terpilih
+          </button>
+        </div>
+      </div>
+    </Transition>
+
+    <div v-if="modalBulkOpen" class="bulk-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="bulk-modal-title" @click.self="!memprosesBulk && (modalBulkOpen = false)">
+      <div class="bulk-modal">
+        <h3 id="bulk-modal-title" class="bulk-modal-title">Konfirmasi Persetujuan</h3>
+        <p class="bulk-modal-desc">
+          Anda akan menyetujui <strong>{{ terpilih.length }} pengajuan {{ jenis === "lembur" ? "Lembur" : "Izin" }}</strong> sekaligus.
+        </p>
+        <p v-if="jumlahKolektifTerpilih > 0" class="bulk-modal-warn">
+          Termasuk <strong>{{ jumlahKolektifTerpilih }} pengajuan kolektif</strong> — seluruh peserta di dalamnya akan disetujui.
+        </p>
+        <div class="bulk-modal-actions">
+          <button type="button" class="bulk-btn-batal" :disabled="memprosesBulk" @click="modalBulkOpen = false">
+            Batal
+          </button>
+          <button type="button" class="bulk-btn-setuju" :disabled="memprosesBulk" @click="eksekusiBulkSetuju">
+            {{ memprosesBulk ? "Memproses..." : `Ya, Setujui (${terpilih.length})` }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -181,6 +252,11 @@ const filter = ref<FilterState>({ status: "", kode: "", dari: "", sampai: "" });
 const rows = ref<any[]>([]);
 const memuat = ref(false);
 const galat = ref("");
+const terpilih = ref<string[]>([]);
+const modalBulkOpen = ref(false);
+const memprosesBulk = ref(false);
+const pesanBulk = ref("");
+const bulkAdaGagal = ref(false);
 const halaman = ref(1);
 const totalHalaman = ref(1);
 const totalData = ref(0);
@@ -258,6 +334,71 @@ const punyaKedua = computed(
 );
 const tipeKey = computed(() => (jenis.value === "ijin" ? "pj_tipe" : "pl_tipe"));
 
+function bisaDipilih(row: any) {
+  if (filter.value.status === "") return true;
+  const st = statusDari(row);
+  return peran.value === "manager" ? st === "menunggu_manager" : st === "menunggu_atasan";
+}
+
+const barisBisaDipilih = computed(() => rows.value.filter(bisaDipilih));
+const semuaTerpilih = computed(
+  () =>
+    barisBisaDipilih.value.length > 0 &&
+    barisBisaDipilih.value.every((r) => terpilih.value.includes(tiket(r)))
+);
+const jumlahKolektifTerpilih = computed(
+  () =>
+    rows.value.filter(
+      (r) => terpilih.value.includes(tiket(r)) && r[tipeKey.value] === "kolektif"
+    ).length
+);
+
+function togglePilih(kode: string) {
+  if (!kode) return;
+  if (terpilih.value.includes(kode)) {
+    terpilih.value = terpilih.value.filter((t) => t !== kode);
+  } else {
+    terpilih.value = [...terpilih.value, kode];
+  }
+}
+
+function togglePilihSemua() {
+  if (semuaTerpilih.value) {
+    terpilih.value = [];
+  } else {
+    terpilih.value = barisBisaDipilih.value.map(tiket).filter(Boolean);
+  }
+}
+
+function bukaKonfirmasiBulk() {
+  if (terpilih.value.length === 0) return;
+  modalBulkOpen.value = true;
+}
+
+async function eksekusiBulkSetuju() {
+  if (memprosesBulk.value || terpilih.value.length === 0) return;
+  memprosesBulk.value = true;
+  pesanBulk.value = "";
+  bulkAdaGagal.value = false;
+  try {
+    const { data } = await api.post(`/approval/${peran.value}/${jenis.value}/bulk`, {
+      tikets: terpilih.value,
+    });
+    const gagalCount = Array.isArray(data?.data?.gagal) ? data.data.gagal.length : 0;
+    bulkAdaGagal.value = gagalCount > 0;
+    pesanBulk.value = data?.message || "Persetujuan selesai diproses";
+    modalBulkOpen.value = false;
+    terpilih.value = [];
+    await muat(halaman.value);
+    void auth.muatNotifikasi();
+  } catch (err) {
+    galat.value = pesanError(err);
+    modalBulkOpen.value = false;
+  } finally {
+    memprosesBulk.value = false;
+  }
+}
+
 function tiket(row: any) {
   return String(row.pj_tiket || row.pl_tiket || "");
 }
@@ -326,6 +467,7 @@ async function muat(hal?: unknown, lewatiRingkasan = false) {
   const target = typeof hal === "number" && hal > 0 ? hal : 1;
   memuat.value = true;
   galat.value = "";
+  terpilih.value = [];
   halaman.value = target;
   sinkronQuery(target);
   try {
@@ -403,7 +545,230 @@ watch(peran, () => {
   ) {
     filter.value = { ...filter.value, status: "" };
   }
+  terpilih.value = [];
+  pesanBulk.value = "";
   void muatAwal();
 });
 onMounted(muatAwal);
 </script>
+
+<style scoped>
+.list-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.list-meta-row .waktu {
+  font-size: 12.5px;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.select-all-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--brand-primary, #1b5e9e);
+  cursor: pointer;
+  user-select: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-default, #cbd5e1);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.select-all-toggle input,
+.tiket-check input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  margin: 0;
+  border-radius: 2.5px;
+  border: 1.5px solid var(--border-strong, #94a3b8);
+  background-color: var(--bg-surface, #ffffff);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 12px 12px;
+  box-shadow: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.select-all-toggle input:checked,
+.tiket-check input:checked {
+  background-color: var(--brand-primary, #1b5e9e);
+  border-color: var(--brand-primary, #1b5e9e);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E");
+}
+
+.select-all-toggle input:indeterminate {
+  background-color: var(--brand-primary, #1b5e9e);
+  border-color: var(--brand-primary, #1b5e9e);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3.5 8h9'/%3E%3C/svg%3E");
+}
+
+.select-all-toggle input:focus-visible,
+.tiket-check input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(27, 94, 158, 0.22);
+}
+
+.atas-kiri {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tiket-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  margin: -8px -4px -8px -8px;
+  border-radius: 8px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tiket-card.is-selected {
+  border-color: var(--brand-primary, #1b5e9e);
+  box-shadow: 0 0 0 1px var(--brand-primary, #1b5e9e);
+}
+
+.bulk-bar {
+  position: sticky;
+  bottom: calc(68px + env(safe-area-inset-bottom));
+  z-index: 25;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--brand-primary, #1b5e9e);
+  box-shadow: 0 10px 26px -6px rgba(15, 23, 42, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bulk-bar-info {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 13.5px;
+  color: var(--text-primary, #0f172a);
+}
+
+.bulk-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bulk-btn-batal {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default, #cbd5e1);
+  background: transparent;
+  color: var(--text-secondary, #475569);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bulk-btn-setuju {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: none;
+  background: var(--brand-primary, #1b5e9e);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bulk-btn-setuju:disabled,
+.bulk-btn-batal:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.bulk-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.52);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.bulk-modal {
+  width: 100%;
+  max-width: 390px;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bulk-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.bulk-modal-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-secondary, #475569);
+  line-height: 1.45;
+}
+
+.bulk-modal-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.bulk-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.notif-sukses {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #047857;
+}
+
+.notif-peringatan {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #b45309;
+}
+</style>

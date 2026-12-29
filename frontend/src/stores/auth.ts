@@ -63,6 +63,38 @@ export interface Profil {
   roles: string[];
 }
 
+const REMEMBER_KEY = "sip_remember_account";
+
+export interface RememberedAccount {
+  nik: string;
+  nama: string;
+  token: string;
+}
+
+export function bacaAkunTersimpan(): RememberedAccount | null {
+  try {
+    const raw = localStorage.getItem(REMEMBER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.nik || !parsed?.token) return null;
+    return {
+      nik: String(parsed.nik),
+      nama: String(parsed.nama || parsed.nik),
+      token: String(parsed.token),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function simpanAkunTersimpan(acc: RememberedAccount) {
+  localStorage.setItem(REMEMBER_KEY, JSON.stringify(acc));
+}
+
+export function hapusAkunTersimpan() {
+  localStorage.removeItem(REMEMBER_KEY);
+}
+
 /** Status baca notifikasi disimpan per NIK agar tidak tercampur antar akun. */
 function kunciNotifDibaca(nik?: string): string {
   return `notif_dibaca_${nik || "umum"}`;
@@ -121,7 +153,7 @@ export const useAuthStore = defineStore("auth", {
       localStorage.setItem("token", this.token);
       this.profil = rapikanProfil(data.data.user);
     },
-    async mulaiLogin(nik: string, password: string): Promise<{
+    async mulaiLogin(nik: string, password: string, ingatSaya = false): Promise<{
       perlu_verifikasi: boolean;
       login_token: string;
       retensi_hari: number;
@@ -131,6 +163,18 @@ export const useAuthStore = defineStore("auth", {
         nik,
         password,
         step_verifikasi: true,
+        ingat_saya: ingatSaya,
+      });
+      return data.data;
+    },
+    async mulaiLoginIngat(rememberToken: string): Promise<{
+      perlu_verifikasi: boolean;
+      login_token: string;
+      retensi_hari: number;
+      user: { nik: string; nama: string };
+    }> {
+      const { data } = await api.post("/auth/login-ingat", {
+        remember_token: rememberToken,
       });
       return data.data;
     },
@@ -166,6 +210,13 @@ export const useAuthStore = defineStore("auth", {
       this.token = resData.token;
       localStorage.setItem("token", this.token);
       this.profil = rapikanProfil(resData.user);
+      if (resData.remember_token && resData.user?.nik) {
+        simpanAkunTersimpan({
+          nik: String(resData.user.nik),
+          nama: formatNama(resData.user.nama || "") || String(resData.user.nama || resData.user.nik),
+          token: String(resData.remember_token),
+        });
+      }
     },
     async muatProfil() {
       if (!this.token) return;
