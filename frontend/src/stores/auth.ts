@@ -38,6 +38,11 @@ export interface Profil {
   no_bpjs_ketenagakerjaan?: string | null;
   status_bpjs_kode?: number;
   status_bpjs?: string;
+  sp_aktif?: {
+    tingkatan: string;
+    periode_mulai: string | null;
+    periode_akhir: string | null;
+  } | null;
   email?: string | null;
   reminder_email?: string | null;
   reminder_email_jam?: number;

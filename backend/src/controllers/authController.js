@@ -103,13 +103,32 @@ async function profilKaryawan(nik, conn = pool) {
     const row = rows[0]
     if (!row) return null
 
-    const [info, [subLangsung], semuaBawahan] = await Promise.all([
+    const [info, [subLangsung], semuaBawahan, spAktif] = await Promise.all([
         telusuriRantaiAtasan(conn, nik),
         conn.query(
             'SELECT COUNT(*) AS c FROM tkaryawan WHERE kar_nik_atasan = ? AND kar_status_aktif = 1',
             [nik]
         ),
         daftarBawahanRantai(conn, nik),
+        conn
+            .query(
+                `SELECT sp_ke AS tingkatan,
+                        DATE_FORMAT(sp_periode1, '%Y-%m-%d') AS periode_mulai,
+                        DATE_FORMAT(sp_periode2, '%Y-%m-%d') AS periode_akhir
+                 FROM tsp
+                 WHERE sp_nik = ?
+                   AND sp_periode1 IS NOT NULL AND sp_periode2 IS NOT NULL
+                   AND CURDATE() BETWEEN sp_periode1 AND sp_periode2
+                 ORDER BY sp_tanggal DESC, sp_periode2 DESC, sp_nomor DESC
+                 LIMIT 1`,
+                [nik]
+            )
+            .then(([r]) => (r[0] ? {
+                tingkatan: String(r[0].tingkatan || '').trim(),
+                periode_mulai: r[0].periode_mulai || null,
+                periode_akhir: r[0].periode_akhir || null,
+            } : null))
+            .catch(() => null),
     ])
     const bawahanLangsung = Number(subLangsung[0]?.c || 0)
     const totalBawahan = Math.max(bawahanLangsung, semuaBawahan.length)
@@ -148,6 +167,7 @@ async function profilKaryawan(nik, conn = pool) {
         atasan_bermasalah: !info.langsungHrd && info.rantai.length === 0,
         rantai_terputus: info.terputus,
         peringatan_atasan: info.terputus ? info.terputusAlasan : null,
+        sp_aktif: spAktif,
     }
 }
 
@@ -176,6 +196,7 @@ function formatUserProfil(profil, roles) {
         no_bpjs_ketenagakerjaan: String(profil.no_bpjs_ketenagakerjaan || '').trim() || null,
         status_bpjs_kode: Number(profil.status_bpjs_kode || 0),
         status_bpjs: labelStatusBpjs(profil.status_bpjs_kode),
+        sp_aktif: profil.sp_aktif || null,
         email: String(profil.email || '').trim() || null,
         reminder_email: String(profil.reminder_email || '').trim() || null,
         reminder_email_jam: Number(profil.reminder_email_jam ?? 0),

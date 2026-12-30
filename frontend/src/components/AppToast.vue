@@ -81,35 +81,41 @@ function iconFor(type: ToastType): string {
 
 @media (min-width: 769px) {
   .toast-region {
-    top: 76px;
+    top: 74px;
     right: 24px;
-    left: 24px;
+    left: auto;
+    align-items: flex-end;
+  }
+
+  .toast-item {
+    max-width: 420px;
   }
 }
 
 .toast-item {
   pointer-events: auto;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 11px;
   width: 100%;
   max-width: 396px;
-  padding: 6px 6px 6px 12px;
+  padding: 11px 10px 11px 13px;
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-left-width: 4px;
   box-shadow:
-    0 14px 32px -8px rgba(15, 23, 42, 0.22),
-    0 4px 10px -2px rgba(15, 23, 42, 0.10);
-  font-size: 13.5px;
+    0 14px 32px -8px rgba(15, 23, 42, 0.18),
+    0 4px 10px -2px rgba(15, 23, 42, 0.08);
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .toast-badge {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
   border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
@@ -168,12 +174,12 @@ function iconFor(type: ToastType): string {
 .toast-body {
   flex: 1;
   min-width: 0;
-  padding: 6px 0;
+  padding: 2px 0;
 }
 
 .toast-msg {
   display: block;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .toast-actions {
@@ -207,16 +213,18 @@ function iconFor(type: ToastType): string {
 }
 
 .toast-close {
-  width: 44px;
-  height: 44px;
+  width: 30px;
+  height: 30px;
+  margin-top: -1px;
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 

@@ -146,13 +146,16 @@
                 <label>Jam Mulai Lembur</label>
                 <AppDateTimeInput v-model="bawaan.jam_mulai" type="time" only-half-hour />
               </div>
-              <div class="field" :class="{ 'is-error': jamLebihAwal(bawaan.jam_mulai, bawaan.jam_akhir) }">
+              <div class="field" :class="{ 'is-error': jamSama(bawaan.jam_mulai, bawaan.jam_akhir) }">
                 <label>Jam Selesai Lembur</label>
                 <AppDateTimeInput v-model="bawaan.jam_akhir" type="time" only-half-hour />
-                <div v-if="jamLebihAwal(bawaan.jam_mulai, bawaan.jam_akhir)" class="field-error">
-                  Jam akhir lebih awal dari jam mulai.
+                <div v-if="jamSama(bawaan.jam_mulai, bawaan.jam_akhir)" class="field-error">
+                  Jam selesai tidak boleh sama dengan jam mulai.
                 </div>
               </div>
+            </div>
+            <div v-if="infoLintasHari(tanggalKolektif, bawaan.jam_mulai, bawaan.jam_akhir)" class="lintas-hari-info">
+              {{ infoLintasHari(tanggalKolektif, bawaan.jam_mulai, bawaan.jam_akhir) }}
             </div>
             <div class="field" style="margin-bottom:8px">
               <label>Keterangan</label>
@@ -251,14 +254,17 @@
                   <AppDateTimeInput v-model="b.jam_mulai" type="time" only-half-hour required />
                   <div v-if="cobaKirim && !b.jam_mulai" class="field-error">Jam mulai wajib diisi.</div>
                 </div>
-                <div class="field" :class="{ 'is-error': (cobaKirim && !b.jam_akhir) || jamLebihAwal(b.jam_mulai, b.jam_akhir) }">
+                <div class="field" :class="{ 'is-error': (cobaKirim && !b.jam_akhir) || jamSama(b.jam_mulai, b.jam_akhir) }">
                   <label class="wajib">Jam Selesai Lembur</label>
                   <AppDateTimeInput v-model="b.jam_akhir" type="time" only-half-hour required />
                   <div v-if="cobaKirim && !b.jam_akhir" class="field-error">Jam selesai wajib diisi.</div>
-                  <div v-else-if="jamLebihAwal(b.jam_mulai, b.jam_akhir)" class="field-error">
-                    Jam akhir lebih awal dari jam mulai.
+                  <div v-else-if="jamSama(b.jam_mulai, b.jam_akhir)" class="field-error">
+                    Jam selesai tidak boleh sama dengan jam mulai.
                   </div>
                 </div>
+              </div>
+              <div v-if="infoLintasHari(tanggalKolektif, b.jam_mulai, b.jam_akhir)" class="lintas-hari-info">
+                {{ infoLintasHari(tanggalKolektif, b.jam_mulai, b.jam_akhir) }}
               </div>
 
               <div class="field" style="margin-bottom:8px">
@@ -362,14 +368,17 @@
                 <AppDateTimeInput v-model="b.jam_mulai" type="time" only-half-hour required />
                 <div v-if="cobaKirim && !b.jam_mulai" class="field-error">Jam mulai wajib diisi.</div>
               </div>
-              <div class="field" :class="{ 'is-error': (cobaKirim && !b.jam_akhir) || jamLebihAwal(b.jam_mulai, b.jam_akhir) }">
+              <div class="field" :class="{ 'is-error': (cobaKirim && !b.jam_akhir) || jamSama(b.jam_mulai, b.jam_akhir) }">
                 <label class="wajib">Jam Selesai Lembur</label>
                 <AppDateTimeInput v-model="b.jam_akhir" type="time" only-half-hour required />
                 <div v-if="cobaKirim && !b.jam_akhir" class="field-error">Jam selesai wajib diisi.</div>
-                <div v-else-if="jamLebihAwal(b.jam_mulai, b.jam_akhir)" class="field-error">
-                  Jam akhir lebih awal dari jam mulai.
+                <div v-else-if="jamSama(b.jam_mulai, b.jam_akhir)" class="field-error">
+                  Jam selesai tidak boleh sama dengan jam mulai.
                 </div>
               </div>
+            </div>
+            <div v-if="infoLintasHari(b.tanggal, b.jam_mulai, b.jam_akhir)" class="lintas-hari-info">
+              {{ infoLintasHari(b.tanggal, b.jam_mulai, b.jam_akhir) }}
             </div>
 
             <div class="field" style="margin-bottom:8px">
@@ -401,12 +410,6 @@
             <Icon name="plus" size="sm" /> Tambah tanggal lembur
           </button>
         </div>
-      </div>
-
-      <div v-if="tipe === 'kolektif' && cek?.perlu_otorisasi" class="notif notif-info">
-        Tanggal <strong>{{ formatTanggalDMY(tanggalKolektif) }}</strong> sudah lewat
-        <strong>{{ cek?.selisih_hari }} hari</strong> dari hari ini. Pengajuan tetap dapat dikirim
-        dan akan diperiksa saat persetujuan atasan.
       </div>
 
       <div v-if="modeEdit && peringatanEdit" class="notif notif-info">
@@ -805,12 +808,12 @@ const formLengkap = computed(() => {
   if (tipe.value === "kolektif") {
     if (!tanggalKolektif.value) return false;
     return baris.value.every(
-      (b) => !!b.nik && !!b.jam_mulai && !!b.jam_akhir && !jamLebihAwal(b.jam_mulai, b.jam_akhir)
+      (b) => !!b.nik && !!b.jam_mulai && !!b.jam_akhir && !jamSama(b.jam_mulai, b.jam_akhir)
     );
   }
   if (tanggalDuplikatSet.value.size > 0) return false;
   return baris.value.every(
-    (b) => !!b.tanggal && !!b.jam_mulai && !!b.jam_akhir && !jamLebihAwal(b.jam_mulai, b.jam_akhir)
+    (b) => !!b.tanggal && !!b.jam_mulai && !!b.jam_akhir && !jamSama(b.jam_mulai, b.jam_akhir)
   );
 });
 
@@ -920,8 +923,37 @@ async function gantiFilter() {
   await muatBertingkat();
 }
 
-function jamLebihAwal(mulai: string, akhir: string): boolean {
-  return Boolean(mulai && akhir && akhir < mulai);
+function jamSama(mulai: string, akhir: string): boolean {
+  return Boolean(mulai && akhir && akhir.slice(0, 5) === mulai.slice(0, 5));
+}
+
+function menitDariTeksJam(v: string): number | null {
+  const m = /^(\d{2}):(\d{2})/.exec(String(v || "").trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function tanggalBesokDMY(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || "").trim());
+  if (!m) return "";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1);
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}/${d.getFullYear()}`;
+}
+
+function infoLintasHari(tanggal: string, mulai: string, akhir: string): string {
+  const m1 = menitDariTeksJam(mulai);
+  const m2 = menitDariTeksJam(akhir);
+  if (m1 === null || m2 === null || m2 >= m1) return "";
+  const totalMenit = 24 * 60 - m1 + m2;
+  const jam = Math.floor(totalMenit / 60);
+  const sisa = totalMenit % 60;
+  const durasi = sisa > 0 ? `${jam} jam ${sisa} menit` : `${jam} jam`;
+  const ja = akhir.slice(0, 5);
+  const besok = tanggalBesokDMY(tanggal);
+  return besok
+    ? `Lintas hari: selesai ${besok} pukul ${ja} (${durasi})`
+    : `Lintas hari: selesai pukul ${ja} keesokan harinya (${durasi})`;
 }
 
 function jamInput(v: unknown): string {
@@ -1210,8 +1242,8 @@ async function kirim() {
     cobaKirim.value = true;
     if (tanggalDuplikatSet.value.size > 0) {
       toast.error("Tanggal lembur tidak boleh dimasukkan lebih dari sekali.");
-    } else if (baris.value.some((b) => jamLebihAwal(b.jam_mulai, b.jam_akhir))) {
-      toast.error("Jam akhir lebih awal dari jam mulai.");
+    } else if (baris.value.some((b) => jamSama(b.jam_mulai, b.jam_akhir))) {
+      toast.error("Jam selesai tidak boleh sama dengan jam mulai.");
     }
     await arahkanKeErrorPertama();
     return;
@@ -1818,5 +1850,17 @@ onUnmounted(() => {
 
 .btn-icon-lg {
   flex-shrink: 0;
+}
+
+.lintas-hari-info {
+  margin: -4px 0 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--status-info-bg, rgba(27, 94, 158, 0.09));
+  border: 1px solid var(--status-info-border, rgba(27, 94, 158, 0.25));
+  color: var(--status-info-text, #1b5e9e);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 </style>

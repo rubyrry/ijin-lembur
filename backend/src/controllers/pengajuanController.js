@@ -315,35 +315,6 @@ function validasiJamLembur(detail) {
 }
 
 /**
- * Validasi absensi lembur: jam akhir SPL maksimal 30 menit SETELAH scan
- * keluar (`tabsensi.scan2` lewat join `kar_kode_absensi`). Bila tidak ada
- * record absensi, baris dilewati (pola lemburController / lembur2Controller).
- * Mengembalikan daftar pesan masalah.
- */
-async function validasiAbsensiLembur(conn, baris) {
-    const masalah = []
-    for (const d of baris) {
-        const [rows] = await conn.query(
-            `SELECT a.scan2, k.kar_nama FROM tabsensi a
-             INNER JOIN tkaryawan k ON k.kar_kode_absensi = a.nik
-             WHERE a.tanggal = ? AND k.kar_Nik = ? LIMIT 1`,
-            [d.tanggal, d.nik]
-        )
-        if (rows.length === 0) continue
-        const scan2 = toTime(rows[0].scan2)
-        if (!scan2 || scan2 === '00:00:00') continue
-        const selisih = menit(d.jam_akhir) - menit(scan2)
-        if (selisih > 30) {
-            masalah.push(
-                `${formatTanggal(d.tanggal)}: ${rows[0].kar_nama || d.nik} kurang ${selisih} menit`
-            )
-        }
-    }
-    return masalah
-}
-
-
-/**
  * Validasi peserta pengajuan kolektif: wajib karyawan aktif yang merupakan
  * bawahan pengaju (langsung maupun tidak langsung) atau diri sendiri.
  */
@@ -620,8 +591,8 @@ export const buatPengajuanLembur = async (req, res, next) => {
             if (!menitLemburValid(jamMulai) || !menitLemburValid(jamAkhir)) {
                 return error(res, 'Menit jam lembur hanya boleh 00 atau 30', 400)
             }
-            if (jamAkhir < jamMulai) {
-                return error(res, `Jam akhir lebih awal dari jam mulai (${keterangan || nik})`, 400)
+            if (jamAkhir === jamMulai) {
+                return error(res, `Jam selesai tidak boleh sama dengan jam mulai (${keterangan || nik})`, 400)
             }
             const kunci = `${nik}|${tanggal}`
             if (lihat.has(kunci)) {
@@ -671,14 +642,6 @@ export const buatPengajuanLembur = async (req, res, next) => {
             departemen: depPengaju,
         })
         if (!cekBatasLembur.ok) return error(res, cekBatasLembur.pesan, 400)
-
-        // Validasi absensi: jam akhir SPL maksimal 30 menit setelah scan keluar
-        // (tabsensi.scan2). Baris tanpa record absensi dilewati — sama seperti
-        // lemburController (kolektif) dan lembur2Controller (mandiri) HRIS.
-        if (!b.lewati_validasi) {
-            const masalah = await validasiAbsensiLembur(conn, detail)
-            if (masalah.length > 0) return error(res, masalah.join('; '), 422)
-        }
 
         // Opsi A: tolak jika jam lembur bentrok pada NIK + tanggal yang sama.
         const bentrok = await cekBentrokLembur(conn, detail)
@@ -1505,11 +1468,11 @@ export const editPengajuanLembur = async (req, res, next) => {
                 await conn.rollback()
                 return error(res, 'Menit jam lembur hanya boleh 00 atau 30', 400)
             }
-            if (jamAkhir < jamMulai) {
+            if (jamAkhir === jamMulai) {
                 await conn.rollback()
                 return error(
                     res,
-                    `Jam akhir lebih awal dari jam mulai (${keterangan || nik})`,
+                    `Jam selesai tidak boleh sama dengan jam mulai (${keterangan || nik})`,
                     400
                 )
             }
@@ -1570,14 +1533,6 @@ export const editPengajuanLembur = async (req, res, next) => {
         if (!cekBatasLemburEdit.ok) {
             await conn.rollback()
             return error(res, cekBatasLemburEdit.pesan, 400)
-        }
-
-        if (!b.lewati_validasi) {
-            const masalah = await validasiAbsensiLembur(conn, detail)
-            if (masalah.length > 0) {
-                await conn.rollback()
-                return error(res, masalah.join('; '), 422)
-            }
         }
 
         const bentrok = await cekBentrokLembur(conn, detail, { kecualiTiket: tiket })

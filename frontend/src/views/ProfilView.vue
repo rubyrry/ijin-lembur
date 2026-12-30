@@ -74,6 +74,22 @@
     </div>
 
     <div class="kartu">
+      <div class="judul-bagian" style="margin-top:0">Status Surat Peringatan (SP)</div>
+      <div class="profil-baris">
+        <span class="k">Status SP</span>
+        <span class="v">
+          <span class="bpjs-badge" :class="kelasStatusSp">{{ labelStatusSp }}</span>
+        </span>
+      </div>
+      <div v-if="p?.sp_aktif" class="profil-baris">
+        <span class="k">Masa Berlaku</span>
+        <span class="v tabular-nums">
+          {{ formatRentangDMY(p.sp_aktif.periode_mulai, p.sp_aktif.periode_akhir) }}
+        </span>
+      </div>
+    </div>
+
+    <div class="kartu">
       <div class="judul-bagian" style="margin-top:0">Ukuran Teks</div>
       <div class="fs-seg" role="radiogroup" aria-label="Ukuran teks">
         <button
@@ -325,6 +341,7 @@ import { useAuthStore } from "@/stores/auth";
 import { pesanError } from "@/api/axios";
 import Icon from "@/components/Icons.vue";
 import { useFontSize } from "@/composables/useFontSize";
+import { formatRentangDMY } from "@/utils/periode";
 
 const { fontSize, setFontSize, options: fontSizeOptions } = useFontSize();
 
@@ -439,6 +456,23 @@ const kelasStatusBpjs = computed(() => {
   if (kode >= 1 && kode <= 4) return "bpjs-aktif";
   if (kode === 5) return "bpjs-nonaktif";
   return "bpjs-kosong";
+});
+
+const labelStatusSp = computed(() => {
+  const sp = p.value?.sp_aktif;
+  if (!sp?.tingkatan) return "Tidak Ada SP Aktif";
+  const t = sp.tingkatan.trim();
+  if (/^pembinaan$/i.test(t)) return "Pembinaan";
+  if (/^[123]\b/.test(t)) return `SP ${t}`;
+  return t;
+});
+
+const kelasStatusSp = computed(() => {
+  const sp = p.value?.sp_aktif;
+  if (!sp?.tingkatan) return "bpjs-aktif";
+  const t = sp.tingkatan.trim().toLowerCase();
+  if (t.startsWith("2") || t.startsWith("3")) return "bpjs-nonaktif";
+  return "sp-peringatan";
 });
 
 function keluar() {
@@ -636,6 +670,11 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 700;
   line-height: 1.4;
+}
+
+.sp-peringatan {
+  background: var(--status-warn-bg, #fef3c7);
+  color: var(--status-warn-text, #92400e);
 }
 
 .bpjs-aktif {
